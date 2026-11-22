@@ -28,7 +28,7 @@ import java.nio.file.Path;
  */
 public final class CameraUnlock {
     /** The CAMERAUNLOCK_ABI this class was written against. */
-    public static final int ABI = 13;
+    public static final int ABI = 14;
     /** The library's file, beside the jar or the class folder this class is in. */
     public static final String LIBRARY = "CameraUnlockCore.dll";
 
@@ -369,7 +369,7 @@ public final class CameraUnlock {
             sessionStop, cycleTrackingMode, cycleAimMode, setAimMode, aimModeLabel, sessionFrame, sessionLean, viewStart,
             viewStop, viewFrame, viewLean, configDescribe,
             configConcept, configLocalBool, configLocalInt, configLocalFloat, configLocalEnum, configLocalText, configLocalHotkey,
-            configLocalHotkeyHeld, configLocalHotkeyTaps, configConceptHotkeyTaps, configRender,
+            configLocalHotkeyHeld, configLocalHotkeyTaps, configConceptHotkeyTaps, configRender, configSchema,
             configLoad, configReload, configWatched, configGetInt, configGetFloat, configGetText, configGetConceptKeys, configSaveInt, configSaveFloat, configSaveText, configSaveKeys, configSaveConceptKeys, configSaveRows,
             configSaveTrackingMode,
             configSaveAimMode, configSaveWorldSpaceYaw, configOptionCount, configOption, configOptionText, configOptionGet,
@@ -508,6 +508,7 @@ public final class CameraUnlock {
         configConceptHotkeyTaps = bind("cameraunlock_config_concept_hotkey_taps",
                 FunctionDescriptor.of(INT, POINTER, INT, POINTER, POINTER, POINTER, INT, INT));
         configRender = bind("cameraunlock_config_render", FunctionDescriptor.of(INT, POINTER));
+        configSchema = bind("cameraunlock_config_schema", FunctionDescriptor.of(INT, POINTER, INT));
         configLoad = bind("cameraunlock_config_load", FunctionDescriptor.of(INT, POINTER, POINTER, POINTER));
         configReload = bind("cameraunlock_config_reload", FunctionDescriptor.of(INT));
         configWatched = bind("cameraunlock_config_watched", FunctionDescriptor.of(INT, INT, POINTER, INT, POINTER));
@@ -831,6 +832,28 @@ public final class CameraUnlock {
     public void configRender(Path file) {
         try (Arena arena = Arena.ofConfined()) {
             check(status(configRender, text(arena, file.toAbsolutePath().toString())));
+        }
+    }
+
+    /**
+     * The description's rows as JSON, for a program that shows and edits the game's CameraUnlock.ini
+     * with no code of the game's: the rows of the file configRender writes, in its order.
+     * docs/c-interface.md gives the shape. It reads no file, so a mod's build calls it after the
+     * description with nothing loaded.
+     */
+    public String configSchema() {
+        try (Arena arena = Arena.ofConfined()) {
+            int length = check(status(configSchema, MemorySegment.NULL, 0));
+            while (true) {
+                // A description changed between the two calls can lengthen the text, and a buffer
+                // too small for it is left alone, so the copy is asked for again at the new length.
+                MemorySegment buffer = arena.allocate(length + 1L);
+                int copied = check(status(configSchema, buffer, length + 1));
+                if (copied <= length) {
+                    return buffer.getString(0);
+                }
+                length = copied;
+            }
         }
     }
 

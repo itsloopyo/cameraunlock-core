@@ -9,6 +9,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - the C interface gives a mod's settings rows as JSON, for a launcher's settings page (ABI 14)
+
+`cameraunlock_config_schema(buffer, capacity)`, and Java's `configSchema()`, answer the rows of the
+description as JSON: each row of the file `cameraunlock_config_render` writes, in its order, with
+its section, key, label, comment, kind, default, range or enum words, and whether it follows
+Defaults.ini, is read again by a reload and may be saved. It reads no file, so a mod's build calls
+it after the description with nothing loaded. `docs/c-interface.md`, "The rows as JSON", gives the
+shape. The option list could not serve: it leaves out key lists, text rows and rows that are not
+writable, and has no default.
+
+- `CAMERAUNLOCK_ABI` is 14.
+- An Engine row (`CollisionChannel`) is left out, since a fresh file holds it as a comment. A
+  description with `AccelaPlayers` is an error: the JSON has no kind for a list of players.
+- `docs/canonical-config.md`, "For a launcher or another tool that edits the file": a launcher may
+  now edit a game's `CameraUnlock.ini` for a mod that ships this JSON, the rows it lists only.
+
+Consuming repos: a mod that loads core through the C interface or the jar is rebuilt against ABI
+14. Nothing else changes.
+
 ### Added - `FirstPersonKey` counts taps through the C interface, and a mod can leave out a key another mod took (ABI 13)
 
 `cameraunlock_config_concept_hotkey_taps(name, flags, comment, default_keys, tap_bits, taps,

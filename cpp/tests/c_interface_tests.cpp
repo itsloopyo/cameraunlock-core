@@ -55,6 +55,15 @@ std::string TakeLog() {
     return text;
 }
 
+// The whole of cameraunlock_config_schema's answer, or empty with the reason in LastError.
+std::string Schema() {
+    const std::int32_t length = cameraunlock_config_schema(nullptr, 0);
+    if (length < 0) return std::string();
+    std::string text(static_cast<std::size_t>(length), '\0');
+    cameraunlock_config_schema(text.data(), length + 1);
+    return text;
+}
+
 struct Sender {
     SOCKET socket = INVALID_SOCKET;
     sockaddr_in to = {};
@@ -993,9 +1002,14 @@ void TestConfig(const fs::path& scratch) {
               fresh.find("[Voice]") != std::string::npos && fresh.find("Microphone=Default") != std::string::npos,
           "the render holds the stamp, the local rows at their defaults and the global concepts as default");
 
+    const std::string schema = Schema();
+    Check(schema.find("{\"section\":\"Hotkeys\",\"key\":\"FirstPersonKey\",\"label\":\"First person key\"") != std::string::npos,
+          "the description gives its rows as JSON before a file is loaded: " + LastError());
+
     fs::create_directories(scratch / "defaults");
     Check(cameraunlock_config_load(file.c_str(), defaults.c_str(), &config) == CAMERAUNLOCK_LOAD_CREATED,
           "a first load creates the file: " + LastError());
+    Check(Schema() == schema, "and the same JSON once one is");
     Check(ReadFile(scratch / "CameraUnlock.ini") == fresh, "with the bytes the render wrote");
     Check(fs::exists(scratch / "defaults" / "Defaults.ini"), "and Defaults.ini where the load was told it is");
     Check(config.udp_port == 4242 && config.enable_on_startup == 1 && config.world_space_yaw == 1 &&
@@ -1277,6 +1291,103 @@ void TestSavesWithoutRows(const fs::path& scratch) {
     Check(ReadFile(scratch / "CameraUnlock.ini") == before, "and the file is as it was");
 }
 
+// Its own process (the --schema run): it describes more than one table and loads no file.
+void TestSchema() {
+    std::cout << "\n[c interface: the rows as JSON]\n";
+    Check(cameraunlock_config_schema(nullptr, 0) == CAMERAUNLOCK_ERROR &&
+              LastError().find("cameraunlock_config_describe has not run") != std::string::npos,
+          "there are no rows to give before the description starts");
+
+    const std::uint32_t writable = CAMERAUNLOCK_ROW_WRITABLE, live = CAMERAUNLOCK_ROW_LIVE;
+    const std::int32_t tap_bits[] = {0x1000, 0x2000};
+    const std::int32_t view_bits[] = {0x4000, 0x8000};
+    bool described = cameraunlock_config_describe("Test Game") == CAMERAUNLOCK_OK;
+    described = cameraunlock_config_concept("WorldSpaceYaw", writable, "Whether a turn of the head is about the world's up.",
+                                            nullptr) == CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept("UdpPort", CAMERAUNLOCK_ROW_PER_GAME, "The port.", "4300") == CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept("CollisionMargin", 0, "How far the view is held off a wall, in map tiles.", "0.12") ==
+                    CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept("CollisionChannel", 0, nullptr, nullptr) == CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept("ToggleKey", 0, "Turns head tracking on and off.", nullptr) == CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept("LightMultiplier", CAMERAUNLOCK_ROW_PER_GAME, "How far the torch turns.", nullptr) ==
+                    CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_concept_hotkey_taps("FirstPersonKey", writable, "Tapped or held for the view.", nullptr, view_bits,
+                                                        2, 0x10000) == CAMERAUNLOCK_OK && described;
+    described = cameraunlock_config_local_float("General", "FieldOfView", "Field of view in degrees.\nSay \"wide\" for C:\\wide.", live,
+                                                65.0f, 40.0f, 110.0f) == 0 && described;
+    described = cameraunlock_config_local_enum("General", "Quality", "The graphics mode.", writable, "Automatic,Low,RotationOnly", 1) == 1 &&
+                described;
+    described = cameraunlock_config_local_bool("Content", "OwnArms", "The mod's own arms.", 0, 1) == 2 && described;
+    described = cameraunlock_config_local_int("Content", "Trees", "", writable | live, 12, -5, 100) == 3 && described;
+    described = cameraunlock_config_local_text("Voice", "Microphone", "Which microphone.", writable | live,
+                                               "Mikrofon \xC3\xA9\tUSB") == 4 && described;
+    described = cameraunlock_config_local_hotkey("GraphicsKey", "Goes to the next graphics mode.", writable, "f9, ctrl+shift+g",
+                                                 0x100) == 5 && described;
+    described = cameraunlock_config_local_hotkey_held("SeatKey", "Tapped or held.", 0, "Delete", 0x200, 0x400) == 6 && described;
+    described = cameraunlock_config_local_hotkey_taps("TurnKey", "Tapped once, twice or held.", live, "", tap_bits, 2, 0x800) == 7 &&
+                described;
+    Check(described, "a table of every kind of row is described: " + LastError());
+
+    // In the order of the file. CollisionChannel is an Engine row, which a fresh file holds as a comment.
+    const std::string expected =
+        R"({"schema":1,"file":"CameraUnlock.ini","rows":[)"
+        R"({"section":"Network","key":"UdpPort","label":"Udp port","help":"The port.","kind":"int","default":"4300",)"
+        R"("follows_defaults":false,"live":false,"writable":false,"min":1,"max":65535},)"
+        R"({"section":"General","key":"WorldSpaceYaw","label":"World space yaw",)"
+        R"("help":"Whether a turn of the head is about the world's up.","kind":"bool","default":"true",)"
+        R"("follows_defaults":true,"live":false,"writable":true},)"
+        R"({"section":"General","key":"FieldOfView","label":"Field of view",)"
+        R"("help":"Field of view in degrees.\nSay \"wide\" for C:\\wide.","kind":"float","default":"65.0",)"
+        R"("follows_defaults":false,"live":true,"writable":false,"min":40,"max":110},)"
+        R"({"section":"General","key":"Quality","label":"Quality","help":"The graphics mode.","kind":"enum","default":"Low",)"
+        R"("follows_defaults":false,"live":false,"writable":true,"choices":["Automatic","Low","RotationOnly"]},)"
+        R"({"section":"Position","key":"CollisionMargin","label":"Collision margin",)"
+        R"("help":"How far the view is held off a wall, in map tiles.","kind":"float","default":"0.12",)"
+        R"("follows_defaults":false,"live":false,"writable":false,"min":0,"max":3.4028235e+38},)"
+        R"({"section":"Hotkeys","key":"ToggleKey","label":"Toggle key","help":"Turns head tracking on and off.",)"
+        R"("kind":"hotkeys","default":"End, Ctrl+Shift+Y","follows_defaults":true,"live":false,"writable":false},)"
+        R"({"section":"Hotkeys","key":"FirstPersonKey","label":"First person key","help":"Tapped or held for the view.",)"
+        R"("kind":"hotkeys","default":"ScrollLock, Ctrl+Shift+B","follows_defaults":true,"live":false,"writable":true},)"
+        R"({"section":"Hotkeys","key":"GraphicsKey","label":"Graphics key","help":"Goes to the next graphics mode.",)"
+        R"("kind":"hotkeys","default":"F9, Ctrl+Shift+G","follows_defaults":false,"live":false,"writable":true},)"
+        R"({"section":"Hotkeys","key":"SeatKey","label":"Seat key","help":"Tapped or held.",)"
+        R"("kind":"hotkeys","default":"Delete","follows_defaults":false,"live":false,"writable":false},)"
+        R"({"section":"Hotkeys","key":"TurnKey","label":"Turn key","help":"Tapped once, twice or held.",)"
+        R"("kind":"hotkeys","default":"","follows_defaults":false,"live":true,"writable":false},)"
+        R"({"section":"Light","key":"LightMultiplier","label":"Light multiplier","help":"How far the torch turns.",)"
+        R"("kind":"float","default":"1.5","follows_defaults":false,"live":false,"writable":false,"min":0,"max":5},)"
+        R"({"section":"Content","key":"OwnArms","label":"Own arms","help":"The mod's own arms.","kind":"bool","default":"true",)"
+        R"("follows_defaults":false,"live":false,"writable":false},)"
+        R"({"section":"Content","key":"Trees","label":"Trees","help":"","kind":"int","default":"12",)"
+        R"("follows_defaults":false,"live":true,"writable":true,"min":-5,"max":100},)"
+        R"({"section":"Voice","key":"Microphone","label":"Microphone","help":"Which microphone.","kind":"text",)"
+        R"("default":"Mikrofon )" "\xC3\xA9" R"(\tUSB","follows_defaults":false,"live":true,"writable":true})"
+        R"(]})";
+    const std::string schema = Schema();
+    Check(schema == expected, "the rows come back as the JSON docs/c-interface.md gives, with no file loaded");
+    if (schema != expected) std::cout << schema << "\n";
+    std::string small(8, '#');
+    Check(cameraunlock_config_schema(small.data(), 8) == static_cast<std::int32_t>(expected.size()) && small == "########",
+          "a buffer too small for it is left alone and told the length");
+
+    Check(cameraunlock_config_describe("Test Game") == CAMERAUNLOCK_OK &&
+              cameraunlock_config_concept("AccelaPlayers", 0, nullptr, nullptr) == CAMERAUNLOCK_OK &&
+              cameraunlock_config_schema(nullptr, 0) == CAMERAUNLOCK_ERROR &&
+              LastError().find("[Smoothing] AccelaPlayers holds neither") != std::string::npos,
+          "a list of players is a kind of row the JSON has no word for, and is refused by name");
+    Check(cameraunlock_config_describe("Test Game") == CAMERAUNLOCK_OK &&
+              cameraunlock_config_concept("RotationEnabled", 0, nullptr, nullptr) == CAMERAUNLOCK_OK &&
+              cameraunlock_config_schema(nullptr, 0) == CAMERAUNLOCK_ERROR &&
+              LastError().find("without [Position] PositionEnabled") != std::string::npos,
+          "a description that renders no file has no rows to give");
+    Check(cameraunlock_config_describe("Test Game") == CAMERAUNLOCK_OK &&
+              cameraunlock_config_concept("UdpPort", 0, nullptr, nullptr) == CAMERAUNLOCK_OK &&
+              cameraunlock_config_local_text("Voice", "Microphone", "Which microphone.", 0, "Mikrofon \xE9") == 0 &&
+              cameraunlock_config_schema(nullptr, 0) == CAMERAUNLOCK_ERROR &&
+              LastError().find("the default of [Voice] Microphone is not UTF-8") != std::string::npos,
+          "nor has one whose text is not UTF-8, which JSON is");
+}
+
 void TestLog(const fs::path& scratch) {
     std::cout << "\n[c interface: the log]\n";
     Check(cameraunlock_log_write("too early") == CAMERAUNLOCK_ERROR, "a line for the file log before it is open is refused");
@@ -1323,6 +1434,12 @@ int main(int argc, char** argv) {
 
     if (argc > 1 && std::string(argv[1]) == "--saves-without-rows") {
         TestSavesWithoutRows(scratch);
+        std::cout << (g_failures == 0 ? "\nAll tests passed!\n" : "\n" + std::to_string(g_failures) + " test(s) FAILED\n");
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--schema") {
+        TestSchema();
         std::cout << (g_failures == 0 ? "\nAll tests passed!\n" : "\n" + std::to_string(g_failures) + " test(s) FAILED\n");
         return g_failures == 0 ? 0 : 1;
     }

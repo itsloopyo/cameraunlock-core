@@ -62,6 +62,7 @@ public final class Tests {
         poseArrivesAndTheLeanIsHeldOffAWall(testing);
         modesAreSetCycledAndNamed(testing.core);
         viewsEachHaveATrackerAndShareTheModes(testing);
+        rowsComeBackAsJsonWithNoFileLoaded(testing.core);
         configIsDescribedRenderedLoadedSavedAndReadAgain(testing.core, scratch);
         theReloadLooksAtTheWriteTimesFirst(scratch);
         hotkeysAndTheWindow(testing.core, scratch);
@@ -338,6 +339,71 @@ public final class Tests {
         check(refusal(() -> core.viewStop(-1)).contains("there is no view -1"), "stopping a stopped view is not an error, and a view that is none is");
     }
 
+    /** The table of cpp/tests/c_interface_tests.cpp's TestSchema, and its JSON. The next description starts the rows again. */
+    private static void rowsComeBackAsJsonWithNoFileLoaded(CameraUnlock core) {
+        check(refusal(core::configSchema).contains("cameraunlock_config_describe has not run"),
+                "there are no rows to give before the description starts");
+        int writable = CameraUnlock.ROW_WRITABLE, live = CameraUnlock.ROW_LIVE, bit = CameraUnlock.HOTKEY_LOCAL;
+        core.configDescribe("Test Game");
+        core.configConcept("WorldSpaceYaw", writable, "Whether a turn of the head is about the world's up.", null);
+        core.configConcept("UdpPort", CameraUnlock.ROW_PER_GAME, "The port.", "4300");
+        core.configConcept("CollisionMargin", 0, "How far the view is held off a wall, in map tiles.", "0.12");
+        core.configConcept("CollisionChannel", 0, null, null);
+        core.configConcept("ToggleKey", 0, "Turns head tracking on and off.", null);
+        core.configConcept("LightMultiplier", CameraUnlock.ROW_PER_GAME, "How far the torch turns.", null);
+        core.configConceptHotkeyTaps("FirstPersonKey", writable, "Tapped or held for the view.", null, new int[] {bit << 6, bit << 7}, bit << 8);
+        core.configLocalFloat("General", "FieldOfView", "Field of view in degrees.\nSay \"wide\" for C:\\wide.", live, 65f, 40f, 110f);
+        core.configLocalEnum("General", "Quality", "The graphics mode.", writable, "Automatic,Low,RotationOnly", 1);
+        core.configLocalBool("Content", "OwnArms", "The mod's own arms.", 0, true);
+        core.configLocalInt("Content", "Trees", "", writable | live, 12, -5, 100);
+        core.configLocalText("Voice", "Microphone", "Which microphone.", writable | live, "Mikrofon \u00e9\tUSB");
+        core.configLocalHotkey("GraphicsKey", "Goes to the next graphics mode.", writable, "f9, ctrl+shift+g", bit);
+        core.configLocalHotkeyHeld("SeatKey", "Tapped or held.", 0, "Delete", bit << 1, bit << 2);
+        core.configLocalHotkeyTaps("TurnKey", "Tapped once, twice or held.", live, "", new int[] {bit << 4, bit << 5}, bit << 3);
+
+        String expected = "{\"schema\":1,\"file\":\"CameraUnlock.ini\",\"rows\":["
+                + "{\"section\":\"Network\",\"key\":\"UdpPort\",\"label\":\"Udp port\",\"help\":\"The port.\",\"kind\":\"int\",\"default\":\"4300\","
+                + "\"follows_defaults\":false,\"live\":false,\"writable\":false,\"min\":1,\"max\":65535},"
+                + "{\"section\":\"General\",\"key\":\"WorldSpaceYaw\",\"label\":\"World space yaw\","
+                + "\"help\":\"Whether a turn of the head is about the world's up.\",\"kind\":\"bool\",\"default\":\"true\","
+                + "\"follows_defaults\":true,\"live\":false,\"writable\":true},"
+                + "{\"section\":\"General\",\"key\":\"FieldOfView\",\"label\":\"Field of view\","
+                + "\"help\":\"Field of view in degrees.\\nSay \\\"wide\\\" for C:\\\\wide.\",\"kind\":\"float\",\"default\":\"65.0\","
+                + "\"follows_defaults\":false,\"live\":true,\"writable\":false,\"min\":40,\"max\":110},"
+                + "{\"section\":\"General\",\"key\":\"Quality\",\"label\":\"Quality\",\"help\":\"The graphics mode.\",\"kind\":\"enum\",\"default\":\"Low\","
+                + "\"follows_defaults\":false,\"live\":false,\"writable\":true,\"choices\":[\"Automatic\",\"Low\",\"RotationOnly\"]},"
+                + "{\"section\":\"Position\",\"key\":\"CollisionMargin\",\"label\":\"Collision margin\","
+                + "\"help\":\"How far the view is held off a wall, in map tiles.\",\"kind\":\"float\",\"default\":\"0.12\","
+                + "\"follows_defaults\":false,\"live\":false,\"writable\":false,\"min\":0,\"max\":3.4028235e+38},"
+                + "{\"section\":\"Hotkeys\",\"key\":\"ToggleKey\",\"label\":\"Toggle key\",\"help\":\"Turns head tracking on and off.\","
+                + "\"kind\":\"hotkeys\",\"default\":\"End, Ctrl+Shift+Y\",\"follows_defaults\":true,\"live\":false,\"writable\":false},"
+                + "{\"section\":\"Hotkeys\",\"key\":\"FirstPersonKey\",\"label\":\"First person key\",\"help\":\"Tapped or held for the view.\","
+                + "\"kind\":\"hotkeys\",\"default\":\"ScrollLock, Ctrl+Shift+B\",\"follows_defaults\":true,\"live\":false,\"writable\":true},"
+                + "{\"section\":\"Hotkeys\",\"key\":\"GraphicsKey\",\"label\":\"Graphics key\",\"help\":\"Goes to the next graphics mode.\","
+                + "\"kind\":\"hotkeys\",\"default\":\"F9, Ctrl+Shift+G\",\"follows_defaults\":false,\"live\":false,\"writable\":true},"
+                + "{\"section\":\"Hotkeys\",\"key\":\"SeatKey\",\"label\":\"Seat key\",\"help\":\"Tapped or held.\","
+                + "\"kind\":\"hotkeys\",\"default\":\"Delete\",\"follows_defaults\":false,\"live\":false,\"writable\":false},"
+                + "{\"section\":\"Hotkeys\",\"key\":\"TurnKey\",\"label\":\"Turn key\",\"help\":\"Tapped once, twice or held.\","
+                + "\"kind\":\"hotkeys\",\"default\":\"\",\"follows_defaults\":false,\"live\":true,\"writable\":false},"
+                + "{\"section\":\"Light\",\"key\":\"LightMultiplier\",\"label\":\"Light multiplier\",\"help\":\"How far the torch turns.\","
+                + "\"kind\":\"float\",\"default\":\"1.5\",\"follows_defaults\":false,\"live\":false,\"writable\":false,\"min\":0,\"max\":5},"
+                + "{\"section\":\"Content\",\"key\":\"OwnArms\",\"label\":\"Own arms\",\"help\":\"The mod's own arms.\",\"kind\":\"bool\",\"default\":\"true\","
+                + "\"follows_defaults\":false,\"live\":false,\"writable\":false},"
+                + "{\"section\":\"Content\",\"key\":\"Trees\",\"label\":\"Trees\",\"help\":\"\",\"kind\":\"int\",\"default\":\"12\","
+                + "\"follows_defaults\":false,\"live\":true,\"writable\":true,\"min\":-5,\"max\":100},"
+                + "{\"section\":\"Voice\",\"key\":\"Microphone\",\"label\":\"Microphone\",\"help\":\"Which microphone.\",\"kind\":\"text\","
+                + "\"default\":\"Mikrofon \u00e9\\tUSB\",\"follows_defaults\":false,\"live\":true,\"writable\":true}"
+                + "]}";
+        String schema = core.configSchema();
+        check(schema.equals(expected), "the description's rows come back as the JSON docs/c-interface.md gives, with no file loaded: " + schema);
+
+        core.configDescribe("Test Game");
+        core.configConcept("AccelaPlayers", 0, null, null);
+        String players = refusal(core::configSchema);
+        check(players.contains("cameraunlock_config_schema") && players.contains("[Smoothing] AccelaPlayers holds neither"),
+                "a list of players is a kind of row the JSON has no word for, and is refused by name: " + players);
+    }
+
     private static void configIsDescribedRenderedLoadedSavedAndReadAgain(CameraUnlock core, Path scratch) throws IOException {
         Path file = scratch.resolve("game").resolve("CameraUnlock.ini");
         Path defaults = scratch.resolve("user").resolve("Defaults.ini");
@@ -402,9 +468,12 @@ public final class Tests {
                         && fresh.contains("\r\nMicrophone=Default\r\n"),
                 "the render holds the stamp, the local rows, the game's own default and comment, and the global concepts as default");
 
+        String schema = core.configSchema();
         CameraUnlock.Config config = core.configLoad(file, defaults);
         check(config.status == CameraUnlock.LOAD_CREATED && Arrays.equals(Files.readAllBytes(file), Files.readAllBytes(rendered)),
                 "a first load creates the file the render wrote");
+        check(schema.contains("{\"section\":\"General\",\"key\":\"FieldOfView\",") && core.configSchema().equals(schema),
+                "the rows as JSON are the same once a file is loaded");
         check(Files.exists(defaults), "and Defaults.ini where the load was told it is");
         check(config.udpPort == 4242 && config.enableOnStartup && config.worldSpaceYaw
                         && config.settings.trackingMode == CameraUnlock.TRACKING_ROTATION_AND_POSITION && config.settings.collisionEnabled

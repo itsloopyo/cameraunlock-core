@@ -184,6 +184,31 @@ struct OptionShape {
     std::vector<std::string> tokens;
 };
 
+// What a row holds, for DescribeRows. kOther is a row of any other codec: a list, a colour, a hex
+// number.
+enum class RowKind { kBool, kInt, kFloat, kEnum, kText, kHotkeys, kOther };
+
+// A row of the table as a program that shows and edits the file outside the game is told of it.
+struct RowDescription {
+    std::string section;
+    std::string key;
+    // The key as words, as ConfigOption::label.
+    std::string label;
+    std::vector<std::string> comment;
+    RowKind kind = RowKind::kOther;
+    // The row's default as its codec writes it. For a row that follows Defaults.ini, the value it
+    // has when that file gives none.
+    std::string default_text;
+    bool follows_defaults = false;
+    bool writable = false;
+    bool engine = false;
+    // The lowest and highest value of a kInt or kFloat row, a float's as the file writes them.
+    double min = 0.0;
+    double max = 0.0;
+    // A kEnum row's words as the file holds them.
+    std::vector<std::string> tokens;
+};
+
 // Where an option's value is: one row, or the rows of a mode in the order its encoder names them.
 struct OptionSlot {
     using Kind = OptionSource;
@@ -199,6 +224,8 @@ std::vector<OptionSlot> PlanOptions(const std::vector<TableRow>& rows, const std
 std::size_t ModeRowCount(OptionSlot::Kind mode);
 ConfigOption DescribeOption(const TableRow& row, const OptionShape& shape);
 ConfigOption DescribeMode(OptionSlot::Kind mode, const TableRow& first);
+// What a description takes from the row alone. DescribeRows adds what the row's codec holds.
+RowDescription DescribeRow(const TableRow& row);
 // A mode's number from its rows' values, and the values its rows take for a number. `on` holds
 // ModeRowCount values. ModeRows throws std::invalid_argument for a number that is no mode, and
 // ModeNumber std::logic_error for rows that name none.
@@ -233,6 +260,8 @@ EffectiveApplyResult ApplyRows(const CanonicalIni& doc, const std::vector<TableR
 // The header lines a game's file starts with. Throws std::invalid_argument for a display name
 // that is empty, has a leading or trailing space, or holds a byte outside printable ASCII.
 std::vector<std::string> GameFileHeader(const std::vector<TableRow>& rows, const RenderHeader& header);
+// The rows' places in `rows` in the order RenderRows writes them.
+std::vector<std::size_t> FileOrder(const std::vector<TableRow>& rows);
 std::string RenderRows(const std::vector<TableRow>& rows, const std::vector<std::string>& header, const RowSource& source,
                        const std::vector<RowForm>& forms);
 
@@ -302,6 +331,7 @@ public:
     // not hold.
     virtual double Number(const Config& config) const = 0;
     virtual void SetNumber(Config& config, double number) const = 0;
+    virtual RowKind Kind() const = 0;
 };
 
 template <class Config, class Codec, class Get, class Set>
@@ -439,6 +469,24 @@ public:
         }
     }
 
+    RowKind Kind() const override {
+        if constexpr (std::is_same_v<Codec, BoolCodec>) {
+            return RowKind::kBool;
+        } else if constexpr (IsIntCodec<Codec>::value) {
+            return RowKind::kInt;
+        } else if constexpr (IsFloatingCodec<Codec>::value) {
+            return RowKind::kFloat;
+        } else if constexpr (IsEnumCodec<Codec>::value) {
+            return RowKind::kEnum;
+        } else if constexpr (std::is_same_v<Codec, StringCodec>) {
+            return RowKind::kText;
+        } else if constexpr (std::is_same_v<Codec, HotkeyCodec>) {
+            return RowKind::kHotkeys;
+        } else {
+            return RowKind::kOther;
+        }
+    }
+
 private:
     Codec codec_;
     Get get_;
@@ -476,6 +524,9 @@ std::string RenderCanonicalMigration(const ConfigTable<Config>& table, const Con
 template <class Config>
 std::string RenderCanonicalValues(const ConfigTable<Config>& table, const Config& values,
                                   const std::vector<std::string>& header);
+
+template <class Config>
+std::vector<RowDescription> DescribeRows(const ConfigTable<Config>& table);
 
 }  // namespace detail
 
@@ -724,6 +775,7 @@ private:
                                                                 const RenderHeader&);
     friend std::string detail::RenderCanonicalValues<Config>(const ConfigTable&, const Config&,
                                                              const std::vector<std::string>&);
+    friend std::vector<detail::RowDescription> detail::DescribeRows<Config>(const ConfigTable&);
 
     template <class Field>
     static auto MemberGetter(Field Config::*field) {
@@ -964,6 +1016,24 @@ std::string RenderCanonicalValues(const ConfigTable<Config>& table, const Config
                                   const std::vector<std::string>& header) {
     const ConfigRowSource<Config> source(table.rows_, table.ops_, table.defaults_, values);
     return RenderRows(table.rows_, header, source, std::vector<RowForm>(table.rows_.size(), RowForm::kValue));
+}
+
+/// Every row of the table, in the order a render writes them.
+template <class Config>
+std::vector<RowDescription> DescribeRows(const ConfigTable<Config>& table) {
+    std::vector<RowDescription> described;
+    for (const std::size_t i : FileOrder(table.rows_)) {
+        RowDescription row = DescribeRow(table.rows_[i]);
+        row.kind = table.ops_[i]->Kind();
+        row.default_text = table.ops_[i]->Render(table.defaults_);
+        if (const std::optional<OptionShape> shape = table.ops_[i]->Shape()) {
+            row.min = shape->min;
+            row.max = shape->max;
+            row.tokens = shape->tokens;
+        }
+        described.push_back(std::move(row));
+    }
+    return described;
 }
 
 }  // namespace detail

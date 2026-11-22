@@ -1892,12 +1892,16 @@ the lists exactly.
 
 ## For a launcher or another tool that edits the file
 
-The owner is not the only program that may edit a canonical file. A launcher edits Defaults.ini
-and writes no game file: Lopari's part is to edit Defaults.ini only (owner answer of 2026-09-25),
-and a per-game value other than the in-game toggles is set by editing that game's
-`CameraUnlock.ini` by hand. The owner reads any valid edit to either file, so a tool that later
-edits a game's file changes nothing in the mods. A tool that edits either file follows the
-owner's rules:
+The owner is not the only program that may edit a canonical file. A launcher edits Defaults.ini,
+which holds the settings every game shares. It writes a game's `CameraUnlock.ini` in one case
+only: where the mod ships the rows of its file as JSON
+(`cameraunlock_config_schema`, [c-interface.md](c-interface.md#the-rows-as-json)), a launcher may
+edit the rows that JSON lists, and no other, each by the editor's rules and the checked write
+below. For every other mod a launcher writes no game file: Lopari's part is to edit Defaults.ini
+only (owner answer of 2026-09-25), and a per-game value other than the in-game toggles is set by
+editing that game's `CameraUnlock.ini` by hand. The owner reads any valid edit to either file, so
+a tool that edits a game's file changes nothing in the mods. A tool that edits either file
+follows the owner's rules:
 
 - Edit a game's `CameraUnlock.ini`, never the legacy file, and only when it carries the stamp and
   a `ConfigFormat` the tool implements. The legacy file is what an older build reads, and the mod
@@ -1913,6 +1917,9 @@ owner's rules:
   control byte but a tab inside it, which is how a string row holds a device's name in the player's own language.
   The editor refuses a UTF-16 file and one holding a NUL byte. `editor/` pins all of it.
 - Read with the reader's rules (`reader/`) and read the edited bytes back before writing them.
+- Write a game's file as the owner's `Save` does ([Save](#save)): the edited bytes go to a
+  temporary file beside it, which takes the file's place only if the file still holds the bytes
+  the tool read. A file that changed in the meantime is read and edited again, never overwritten.
 - Expect no protection from the running mod. The owner's lock covers one process, and its check
   that the file still holds the bytes it read is a separate operation from its replacement, so a
   tool's edit that lands between the two is overwritten by the mod's save. Edit the file while the
@@ -1975,12 +1982,13 @@ The paths and version above show the shape; each repo's come from its own entry 
   rows the game keeps for itself: its table marks them `PerGame()`, so `default` there means the
   game's own value and Defaults.ini never reaches them.
 
-A launcher writes no game file. It edits Defaults.ini, and reads a game's `CameraUnlock.ini` for
-display only: `per_game` tells it which of the game's rows are the game's own and what they hold
-when the file says `default`, leaves the row out or holds a value the mod refuses. Every other
-global concept row in the file follows Defaults.ini unless the file sets a value on it.
-`CollisionMargin` and `CollisionChannel` are not global and are never in `per_game`: every game
-keeps its own, and Defaults.ini, the only file a launcher writes, has no line for either.
+With this block alone a launcher writes no game file. It edits Defaults.ini, and reads a game's
+`CameraUnlock.ini` for display only: `per_game` tells it which of the game's rows are the game's
+own and what they hold when the file says `default`, leaves the row out or holds a value the mod
+refuses. Every other global concept row in the file follows Defaults.ini unless the file sets a
+value on it. `CollisionMargin` and `CollisionChannel` are not global and are never in `per_game`:
+every game keeps its own, and Defaults.ini has no line for either. The one case where a launcher
+edits a game's file, a mod that ships its rows as JSON, is at the top of this section.
 
 There is no format field: the file's `[CameraUnlock] ConfigFormat` names the dialect. A package
 with more than one config file carries no block, and no variant carries one.

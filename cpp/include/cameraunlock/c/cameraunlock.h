@@ -23,7 +23,7 @@ extern "C" {
 
 /* Raised when a function is added, a function's meaning changes or a struct's layout changes, so
  * a host that asks first never looks for a function this library does not have. */
-#define CAMERAUNLOCK_ABI 13
+#define CAMERAUNLOCK_ABI 14
 
 #define CAMERAUNLOCK_OK 0
 #define CAMERAUNLOCK_ERROR (-1)
@@ -342,6 +342,16 @@ CAMERAUNLOCK_C int32_t cameraunlock_config_concept_hotkey_taps(const char* name,
 /* The file the description renders for a first start, written to `path`: the committed
  * config/CameraUnlock.ini a mod's build keeps in step with its rows. */
 CAMERAUNLOCK_C int32_t cameraunlock_config_render(const char* path);
+
+/* The description's rows as JSON, for a program that shows and edits the game's CameraUnlock.ini
+ * with no code of the game's: the rows of the file cameraunlock_config_render writes, in its
+ * order, each with its section, key, label, comment, kind, default, range or words, and whether it
+ * follows Defaults.ini, is read again by a reload and may be saved. docs/c-interface.md gives the
+ * shape. It reads no file, so a mod's build calls it after the description with nothing loaded,
+ * and it answers the same once a file is. Answers its length in bytes and copies it, with its NUL,
+ * when `capacity` holds length + 1. An error for a description cameraunlock_config_render
+ * refuses, for a row that holds a list of players, and for a text row whose default is not UTF-8. */
+CAMERAUNLOCK_C int32_t cameraunlock_config_schema(char* buffer, int32_t capacity);
 
 /* ConfigLoadStatus, ConfigSaveStatus and ConfigReloadStatus, as core numbers them. */
 #define CAMERAUNLOCK_LOAD_CANONICAL 0

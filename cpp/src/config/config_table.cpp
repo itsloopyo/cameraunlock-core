@@ -350,16 +350,9 @@ std::vector<std::string> GameFileHeader(const std::vector<TableRow>& rows, const
     return lines;
 }
 
-std::string RenderRows(const std::vector<TableRow>& rows, const std::vector<std::string>& header, const RowSource& source,
-                       const std::vector<RowForm>& forms) {
-    std::string out;
-    for (const std::string& line : header) out.append(line).append(kCrlf);
-    out.append(kCrlf).append("[CameraUnlock]").append(kCrlf);
-    out.append("; Written by the mod. Leave this section in place.").append(kCrlf);
-    out.append(kFormatKey).append("=").append(std::to_string(kConfigFormat)).append(kCrlf);
-
+std::vector<std::size_t> FileOrder(const std::vector<TableRow>& rows) {
+    std::vector<std::size_t> order;
     for (const char* section : schema::kSections) {
-        std::vector<std::size_t> order;
         for (const schema::ConceptInfo& info : schema::kConcepts) {
             for (std::size_t i = 0; i < rows.size(); ++i) {
                 if (rows[i].concept_id == info.id && rows[i].section == section) order.push_back(i);
@@ -368,9 +361,6 @@ std::string RenderRows(const std::vector<TableRow>& rows, const std::vector<std:
         for (std::size_t i = 0; i < rows.size(); ++i) {
             if (!rows[i].concept_id && rows[i].section == section) order.push_back(i);
         }
-        if (order.empty()) continue;
-        out.append(kCrlf).append("[").append(section).append("]").append(kCrlf);
-        for (const std::size_t i : order) AppendRow(out, rows[i], i, source, forms[i]);
     }
 
     std::vector<std::string> local_sections;
@@ -382,10 +372,28 @@ std::string RenderRows(const std::vector<TableRow>& rows, const std::vector<std:
         }
     }
     for (const std::string& section : local_sections) {
-        out.append(kCrlf).append("[").append(section).append("]").append(kCrlf);
         for (std::size_t i = 0; i < rows.size(); ++i) {
-            if (rows[i].section == section) AppendRow(out, rows[i], i, source, forms[i]);
+            if (rows[i].section == section) order.push_back(i);
         }
+    }
+    return order;
+}
+
+std::string RenderRows(const std::vector<TableRow>& rows, const std::vector<std::string>& header, const RowSource& source,
+                       const std::vector<RowForm>& forms) {
+    std::string out;
+    for (const std::string& line : header) out.append(line).append(kCrlf);
+    out.append(kCrlf).append("[CameraUnlock]").append(kCrlf);
+    out.append("; Written by the mod. Leave this section in place.").append(kCrlf);
+    out.append(kFormatKey).append("=").append(std::to_string(kConfigFormat)).append(kCrlf);
+
+    const std::string* section = nullptr;
+    for (const std::size_t i : FileOrder(rows)) {
+        if (section == nullptr || *section != rows[i].section) {
+            section = &rows[i].section;
+            out.append(kCrlf).append("[").append(*section).append("]").append(kCrlf);
+        }
+        AppendRow(out, rows[i], i, source, forms[i]);
     }
     return out;
 }
@@ -496,6 +504,18 @@ ConfigOption DescribeOption(const TableRow& row, const OptionShape& shape) {
     }
     for (const std::string& token : shape.tokens) option.choices.push_back(AsWords(token));
     return option;
+}
+
+RowDescription DescribeRow(const TableRow& row) {
+    RowDescription described;
+    described.section = row.section;
+    described.key = row.key;
+    described.label = AsWords(row.key);
+    described.comment = row.comment;
+    described.follows_defaults = FollowsDefaultsIni(row);
+    described.writable = row.writable;
+    described.engine = row.engine;
+    return described;
 }
 
 ConfigOption DescribeMode(OptionSlot::Kind mode, const TableRow& first) {

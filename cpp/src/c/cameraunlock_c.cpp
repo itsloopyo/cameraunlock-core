@@ -40,6 +40,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -941,6 +942,89 @@ std::string CanonicalKeys(const std::string& row, const char* keys) {
     return parsed.value;
 }
 
+// `text`, which is UTF-8, as a JSON string.
+std::string JsonText(std::string_view text) {
+    std::string json = "\"";
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            json.append("\\").push_back(c);
+        } else if (c == '\n') {
+            json += "\\n";
+        } else if (c == '\t') {
+            json += "\\t";
+        } else if (byte < 0x20) {
+            const char hex[] = "0123456789abcdef";
+            json.append("\\u00").push_back(hex[byte >> 4]);
+            json.push_back(hex[byte & 0xF]);
+        } else {
+            json.push_back(c);
+        }
+    }
+    return json + "\"";
+}
+
+std::string JsonNumber(double value) {
+    char text[32];
+    const std::to_chars_result written = std::to_chars(text, text + sizeof(text), value);
+    return std::string(text, written.ptr);
+}
+
+// Under the config's mutex. What cameraunlock_config_schema answers.
+std::string SchemaJson(const ConfigState& c) {
+    const cfg::ConfigTable<HostConfig> table = BuildTable(c);
+    cfg::RenderHeader header;
+    header.display_name = *c.display_name;
+    // Throws for a description that renders no fresh file, whose rows these would not be.
+    cfg::RenderCanonicalFresh(table, header);
+
+    std::string json = "{\"schema\":1,\"file\":\"CameraUnlock.ini\",\"rows\":[";
+    bool first = true;
+    for (const cfg::detail::RowDescription& row : cfg::detail::DescribeRows(table)) {
+        // A fresh file holds an Engine row as a comment, and a row edit finds no key in one.
+        if (row.engine) continue;
+        const std::string name = "[" + row.section + "] " + row.key;
+        const char* kind = nullptr;
+        switch (row.kind) {
+            case cfg::detail::RowKind::kBool: kind = "bool"; break;
+            case cfg::detail::RowKind::kInt: kind = "int"; break;
+            case cfg::detail::RowKind::kFloat: kind = "float"; break;
+            case cfg::detail::RowKind::kEnum: kind = "enum"; break;
+            case cfg::detail::RowKind::kText: kind = "text"; break;
+            case cfg::detail::RowKind::kHotkeys: kind = "hotkeys"; break;
+            case cfg::detail::RowKind::kOther:
+                throw std::invalid_argument(name + " holds neither a bool, a whole number, a float, a word from a list, "
+                                                   "text nor a key list, and the schema has a kind for nothing else");
+        }
+        if (row.kind == cfg::detail::RowKind::kText) Wide(row.default_text.c_str(), ("the default of " + name).c_str());
+        std::string help;
+        for (const std::string& line : row.comment) help += (help.empty() ? "" : "\n") + line;
+        const auto local = std::find_if(c.locals.begin(), c.locals.end(), [&](const LocalRow& described) {
+            return described.section == row.section && described.key == row.key;
+        });
+        const bool live = local != c.locals.end() && (local->flags & CAMERAUNLOCK_ROW_LIVE) != 0;
+
+        json += first ? "{" : ",{";
+        first = false;
+        json += "\"section\":" + JsonText(row.section) + ",\"key\":" + JsonText(row.key) + ",\"label\":" + JsonText(row.label) +
+                ",\"help\":" + JsonText(help) + ",\"kind\":\"" + kind + "\",\"default\":" + JsonText(row.default_text) +
+                ",\"follows_defaults\":" + (row.follows_defaults ? "true" : "false") + ",\"live\":" + (live ? "true" : "false") +
+                ",\"writable\":" + (row.writable ? "true" : "false");
+        if (row.kind == cfg::detail::RowKind::kInt) {
+            json += ",\"min\":" + std::to_string(static_cast<long long>(row.min)) +
+                    ",\"max\":" + std::to_string(static_cast<long long>(row.max));
+        } else if (row.kind == cfg::detail::RowKind::kFloat) {
+            json += ",\"min\":" + JsonNumber(row.min) + ",\"max\":" + JsonNumber(row.max);
+        } else if (row.kind == cfg::detail::RowKind::kEnum) {
+            json += ",\"choices\":[";
+            for (std::size_t i = 0; i < row.tokens.size(); ++i) json += (i == 0 ? "" : ",") + JsonText(row.tokens[i]);
+            json += "]";
+        }
+        json += "}";
+    }
+    return json + "]}";
+}
+
 }  // namespace
 
 // ---- Exports ----------------------------------------------------------------------------------
@@ -1334,6 +1418,14 @@ std::int32_t cameraunlock_config_render(const char* path) {
                                      cfg::detail::OwnerErrorText(wrote ? ERROR_WRITE_FAULT : error));
         }
         return CAMERAUNLOCK_OK;
+    });
+}
+
+std::int32_t cameraunlock_config_schema(char* buffer, std::int32_t capacity) {
+    return Guarded("cameraunlock_config_schema", [&] {
+        ConfigState& c = TheConfig();
+        const std::lock_guard<std::mutex> lock(c.mutex);
+        return CopyOut(SchemaJson(c), buffer, capacity, true);
     });
 }
 

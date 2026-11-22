@@ -224,6 +224,10 @@ after the same description to produce its committed `config/CameraUnlock.ini`, w
 config block is generated from. The description therefore lives in one place in the host, called
 by both the mod and its build.
 
+`cameraunlock_config_schema(buffer, capacity)` gives the description's rows as JSON, for a program
+that shows and edits the game's `CameraUnlock.ini` with no code of the game's: [The rows as
+JSON](#the-rows-as-json).
+
 `cameraunlock_config_watched(which, buffer, capacity, recorded)` gives what the reload looks at:
 the file's path or Defaults.ini's, and the write time the library recorded for it. A host that
 reads the two times itself, and finds both as recorded, answers `CAMERAUNLOCK_RELOAD_UNCHANGED`
@@ -248,6 +252,77 @@ as it is, such as a device's name, and a save writes it as UTF-8. It is no optio
 (below): a host that shows it on an options screen does so with a control of its own. `cameraunlock_config_save_tracking_mode` and `_save_aim_mode` write
 the session's modes, and `_save_world_space_yaw` the yaw mode, which the host holds. Each of the
 three is an error, and writes nothing, when the mod did not describe every row it writes.
+
+## The rows as JSON
+
+A program that is not the mod, a launcher with a settings page for one, cannot run the
+description. `cameraunlock_config_schema(buffer, capacity)` gives the rows as text it can read
+instead: a mod's build calls it after the description, as it calls `cameraunlock_config_render`,
+and the mod's package carries the answer. It reads no file and needs none loaded, and it answers
+the same text once one is. It answers the text's length in bytes and copies it, with its NUL, when
+`capacity` holds length + 1.
+
+The answer is one line of JSON in UTF-8 with no space between its parts. Set out, with two of its
+rows:
+
+```text
+{
+  "schema": 1,
+  "file": "CameraUnlock.ini",
+  "rows": [
+    {
+      "section": "General",
+      "key": "FieldOfView",
+      "label": "Field of view",
+      "help": "Field of view in degrees.",
+      "kind": "float",
+      "default": "65.0",
+      "follows_defaults": false,
+      "live": true,
+      "writable": false,
+      "min": 40,
+      "max": 110
+    },
+    {
+      "section": "Hotkeys",
+      "key": "ToggleKey",
+      "label": "Toggle key",
+      "help": "Turns head tracking on and off.",
+      "kind": "hotkeys",
+      "default": "End, Ctrl+Shift+Y",
+      "follows_defaults": true,
+      "live": false,
+      "writable": false
+    }
+  ]
+}
+```
+
+`schema` is 1 and `file` is `CameraUnlock.ini`, the name every game's file has. `rows` holds the
+rows of the file `cameraunlock_config_render` writes, in that file's order, concept rows and local
+rows alike. `[CameraUnlock] ConfigFormat` is not among them, and nor is an Engine row
+(`CollisionChannel`), which a fresh file holds as a comment. Every row has the first nine keys
+below, in this order, and then the ones its kind adds:
+
+| Key | Holds |
+|---|---|
+| `section`, `key` | The row's section and key as the file spells them. |
+| `label` | The key as words, the label an option has: "Field of view" for `FieldOfView`. |
+| `help` | The comment the file has above the row, its lines parted by `\n`. Empty for a local row that shares the comment of the row above it. |
+| `kind` | `bool`, `int`, `float`, `enum`, `text` or `hotkeys`. A key list is `hotkeys` whether its keys answer as they go down, held or by taps. |
+| `default` | The value the row has when the file does not set it, as the file would hold it: `true`, `65.0`, `Low`, `End, Ctrl+Shift+Y`, and empty for a key list with no keys. On a row that follows Defaults.ini it is the value the row has when that file gives none, never the word `default`. |
+| `follows_defaults` | `true` for a concept row that is global in `data/config-schema.json` and not marked `CAMERAUNLOCK_ROW_PER_GAME`: `default` on that row of the game's file takes Defaults.ini's value. `false` for every other row: a local row, a row marked `CAMERAUNLOCK_ROW_PER_GAME`, and a concept that is not global (`CollisionMargin`). |
+| `live` | `true` for a local row marked `CAMERAUNLOCK_ROW_LIVE`, which `cameraunlock_config_reload` reads again while the game runs. |
+| `writable` | `true` for a row marked `CAMERAUNLOCK_ROW_WRITABLE`. |
+| `min`, `max` | On an `int` and a `float` row only: the lowest and highest value, both allowed, as numbers. A float's are the numbers the file's text for them reads as: 0.1, where the nearest float is 0.10000000149011612. A row with no upper bound of its own has its type's largest value: `CollisionMargin` has `3.4028235e+38`. |
+| `choices` | On an `enum` row only: its words as the file holds them (`RotationOnly`), in order. |
+
+`RotationEnabled` and `PositionEnabled` are two rows here, as they are in the file, where the
+options make one of them, and so are the three rows of the aim mode.
+
+It is an error for a description `cameraunlock_config_render` refuses, for a row whose kind is
+none of the six (`AccelaPlayers`, a list of players), which the reason names, and for a text row
+whose default is not UTF-8.
 
 ## Options
 
