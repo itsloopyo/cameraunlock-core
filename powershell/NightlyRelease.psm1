@@ -319,7 +319,7 @@ function Publish-NightlyBuild {
     # Plain-text notes (no markdown backticks - backtick is PowerShell's
     # escape char inside double quotes, so `n is a newline here).
     $notes =
-        "Development build - buggy but playable, not release-quality. Expect rough edges.`n`n" +
+        "Development build.`n`n" +
         "Automated build of in-progress work. The mod is open source and free; this prebuilt is a convenience. " +
         "$installHint`n`n" +
         "Version: $nightlyVersion`nCommit: $fullSha`nBuilt (UTC): $builtAt`n`nSHA-256:`n$hashLines"
@@ -375,7 +375,7 @@ function Publish-NightlyBuild {
         embeds   = @(@{
             title       = "$name Head Tracking - dev build $nightlyVersion"
             url         = $releaseUrl
-            description = "A new development build is up - buggy but playable, not release-quality.`n`n[Download the latest dev build]($releaseUrl)"
+            description = "A new development build is up.`n`n[Download the latest dev build]($releaseUrl)"
             color       = 15844367
         })
     } | ConvertTo-Json -Depth 5
