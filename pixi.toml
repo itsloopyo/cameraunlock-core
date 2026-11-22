@@ -119,6 +119,8 @@ test-conformance-checks = "powershell -NoProfile -ExecutionPolicy Bypass -File s
 # DifferentialGate.psm1 over a throwaway mod repo. Needs git and node.
 test-powershell-differential-gate = "powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/DifferentialGate.Tests.ps1"
 test-powershell-isolated-game-test = "powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/IsolatedGameTest.Tests.ps1"
+# HeadstartCatalog.psm1 rewriting a package manifest for a dev build. Reaches no network.
+test-powershell-headstart-catalog = "powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/HeadstartCatalog.Tests.ps1"
 # The rig lock and the session wrapper of IsolatedGameTest.psm1, with the takers as separate
 # processes and a windowless stand-in for the game. It starts no game and sends no input.
 test-powershell-game-rig = { cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/GameRig.Tests.ps1", depends-on = ["build-rig-guard"] }
@@ -149,7 +151,7 @@ test-cecil-installer = "powershell -NoProfile -ExecutionPolicy Bypass -File scri
 # validate-manifest.mjs over manifest_variants packages, and Assert-ManifestSeedsMatchShipped. Needs node.
 test-manifest-variants = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-manifest-variants.ps1"
 test-install = { depends-on = ["test-uninstall-preserve", "test-install-prompt", "test-javaagent-installer", "test-shim-installers", "test-loader-switch", "test-cecil-installer", "test-manifest-variants"] }
-test-powershell = { depends-on = ["test-powershell-soak", "test-powershell-release", "test-sync-core-notices", "test-ci-minutes", "test-conformance-checks", "test-powershell-differential-gate", "test-powershell-isolated-game-test", "test-powershell-game-rig", "test-install"] }
+test-powershell = { depends-on = ["test-powershell-soak", "test-powershell-release", "test-sync-core-notices", "test-ci-minutes", "test-conformance-checks", "test-powershell-differential-gate", "test-powershell-isolated-game-test", "test-powershell-headstart-catalog", "test-powershell-game-rig", "test-install"] }
 
 # Building
 build = "dotnet build csharp -c Release"

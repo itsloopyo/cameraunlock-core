@@ -15,6 +15,11 @@
 #   4. SHA-256 each ZIP (surfaced in the release notes).
 #   5. Replace the `dev` pre-release (delete + recreate at HEAD) with the
 #      fresh ZIPs attached as fixed-named assets.
+#   6. Where the package task wrote a Headstart package (release/headstart/),
+#      publish it on the dev release too, under the dev version, and have the
+#      Headstart catalog list it on its dev channel (HeadstartCatalog.psm1).
+#      The catalog is asked whether it would take the package before the old
+#      dev release is deleted.
 #
 # Both artifacts `pixi run package` produces go up: the installer ZIP and
 # the Nexus ZIP (the same build laid out to extract straight into the game
@@ -37,6 +42,7 @@
 
 Import-Module (Join-Path $PSScriptRoot 'DifferentialGate.psm1')
 Import-Module (Join-Path $PSScriptRoot 'FileHash.psm1')
+Import-Module (Join-Path $PSScriptRoot 'HeadstartCatalog.psm1')
 
 # release/ keeps the previous run's zips. If the package step didn't actually
 # produce one this time, that stale file is what gets hashed, uploaded as the
@@ -51,7 +57,7 @@ function Assert-FreshArtifact {
 
     $writtenAt = (Get-Item -LiteralPath $Path).LastWriteTime
     if ($writtenAt -lt $BuildStartedAt) {
-        throw "$Label ZIP $Path was last written $($writtenAt.ToString('o')), before this build started ($($BuildStartedAt.ToString('o'))). '$PackageCommand' did not produce it - refusing to publish a stale artifact."
+        throw "$Label $Path was last written $($writtenAt.ToString('o')), before this build started ($($BuildStartedAt.ToString('o'))). '$PackageCommand' did not produce it - refusing to publish a stale artifact."
     }
 }
 
@@ -142,6 +148,17 @@ function Publish-NightlyBuild {
         if (-not $onRemote) {
             throw "HEAD ($gitSha) isn't on any remote branch yet. Push your commit first - the dev pre-release tags this commit on GitHub."
         }
+
+        # The owner/repo names the release's downloads, in the announcement and in a Headstart
+        # package's manifest. It has no fallback: a placeholder would post an embed linking to
+        # https://github.com/<owner>/<repo>/releases/tag/dev - a 404 - in the public release
+        # channel, which Invoke-RestMethod reports as success. gh only fails here when it is
+        # missing or unauthenticated, so fail before anything is built.
+        $repoRaw = & gh repo view --json nameWithOwner --jq .nameWithOwner
+        if (-not $repoRaw) {
+            throw "gh repo view failed - cannot resolve owner/repo for the release. Check that gh is installed and authenticated."
+        }
+        $repo = ([string]$repoRaw).Trim()
     } finally { Pop-Location }
 
     $utcDate = (Get-Date).ToUniversalTime().ToString('yyyyMMdd')
@@ -252,6 +269,37 @@ function Publish-NightlyBuild {
         }
     }
 
+    # A Headstart package: its files go up beside the ZIPs, with a manifest that names this dev
+    # build and the dev release's copies of them. The package task wrote the manifest for the
+    # tagged release, and that one is not uploaded here.
+    $headstartDir = Join-Path $releaseDir 'headstart'
+    $headstartManifest = Join-Path $headstartDir 'cameraunlock-package.toml'
+    $headstartPackage = Test-Path -LiteralPath $headstartManifest
+    if ($headstartPackage) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $headstartDir -File)) {
+            Assert-FreshArtifact -Path $file.FullName -Label "Headstart package file $($file.Name)" -BuildStartedAt $buildStartedAt -PackageCommand $PackageCommand
+            if ($file.Name -eq 'cameraunlock-package.toml') { continue }
+            $assets += [PSCustomObject]@{
+                Name = $file.Name
+                Path = $file.FullName
+                Size = $file.Length
+                Hash = Get-FileSha256 -LiteralPath $file.FullName
+            }
+        }
+        $devManifest = Join-Path $releaseDir 'headstart-dev\cameraunlock-package.toml'
+        New-HeadstartDevManifest -ManifestPath $headstartManifest -Repo $repo -Version $Version -DevVersion $nightlyVersion `
+            -DevTag $DevTag -AssetNames @($assets | ForEach-Object { $_.Name }) -OutPath $devManifest
+        $assets += [PSCustomObject]@{
+            Name = 'cameraunlock-package.toml'
+            Path = $devManifest
+            Size = (Get-Item -LiteralPath $devManifest).Length
+            Hash = Get-FileSha256 -LiteralPath $devManifest
+        }
+        $catalogToken = ([string](& gh auth token)).Trim()
+        if (-not $catalogToken) { throw "gh auth token gave no token, and the Headstart catalog is asked with it. Run 'gh auth login', then re-run." }
+        Test-HeadstartPackage -ManifestPath $devManifest -Repo $repo -Tag $DevTag -Token $catalogToken -ProjectRoot $ProjectRoot
+    }
+
     foreach ($asset in $assets) {
         Write-Host "Built : $($asset.Name)" -ForegroundColor Green
         Write-Host "  size   : $($asset.Size) bytes" -ForegroundColor DarkGray
@@ -305,20 +353,6 @@ function Publish-NightlyBuild {
             --title $title `
             --notes $notes
         if ($LASTEXITCODE -ne 0) { throw "gh release create failed (exit $LASTEXITCODE)" }
-
-        # The old form called .Trim() on the command output directly, so a failed
-        # `gh repo view` threw on $null.Trim() and the '<owner>/<repo>' fallback below
-        # was unreachable. Do NOT make that placeholder reachable: it flows straight
-        # into the announce block and posts an embed linking to
-        # https://github.com/<owner>/<repo>/releases/tag/dev - a 404 - in the public
-        # release channel, which Invoke-RestMethod reports as success. A broken
-        # announcement is worse than none. gh only fails here when it is missing or
-        # unauthenticated, which is not recoverable at this point, so fail loudly.
-        $repoRaw = & gh repo view --json nameWithOwner --jq .nameWithOwner 2>$null
-        if (-not $repoRaw) {
-            throw "gh repo view failed - cannot resolve owner/repo for the release announcement. Check that gh is installed and authenticated."
-        }
-        $repo = ([string]$repoRaw).Trim()
     } finally {
         $ErrorActionPreference = $prevEAP
         Pop-Location
@@ -347,6 +381,12 @@ function Publish-NightlyBuild {
     } | ConvertTo-Json -Depth 5
     Invoke-RestMethod -Uri $env:DISCORD_RELEASE_WEBHOOK -Method Post -ContentType 'application/json' -Body $payload | Out-Null
     Write-Host "  discord  : announced to release channel" -ForegroundColor DarkGray
+
+    # Last, as in release-mod.yml: the announcement does not link the catalog, and a catalog that
+    # is slow or down holds back only Headstart's download of this build.
+    if ($headstartPackage) {
+        Sync-HeadstartCatalogPin -Repo $repo -Version $nightlyVersion -Channel dev -Token $catalogToken
+    }
 }
 
 Export-ModuleMember -Function Publish-NightlyBuild
