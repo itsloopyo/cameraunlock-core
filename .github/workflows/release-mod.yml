@@ -19,11 +19,12 @@
 # its own pixi task chain.
 #
 # Callers MUST pin this workflow to a commit SHA, not @main: the job holds
-# contents:write, DISCORD_RELEASE_WEBHOOK and LOPARI_APP_ACTIONS_TOKEN, and at
-# @main whatever lands on core's default branch runs with all three.
+# contents:write, DISCORD_RELEASE_WEBHOOK, LOPARI_APP_ACTIONS_TOKEN and
+# CAMERAUNLOCK_CATALOG_TOKEN, and at @main whatever lands on core's default branch runs
+# with all of them.
 # scripts/conformance.ps1's `workflow-ref` check fails a caller that does not.
 #
-# The three announcement steps (pre-flight, catalog pin, Discord) are the
+# The three announcement steps (pre-flight, Lopari catalog pin, Discord) are the
 # canonical text from scripts/templates/*.yml and are reconciled in place by
 # scripts/sync-discord-announce.mjs, which now treats this file as one more
 # target. Do not hand-edit them here; edit the template and re-run that script.
@@ -91,7 +92,7 @@ on:
         type: string
         default: "windows-latest"
       timeout-minutes:
-        description: "Job timeout. The config differential test can take 30 minutes and the catalog pin sync can wait 10, so leave headroom above both"
+        description: "Job timeout. The config differential test can take 30 minutes, the Lopari pin sync can wait 10 and a Headstart package's catalog pin 10, so leave headroom above them"
         required: false
         type: number
         default: 60
@@ -327,7 +328,27 @@ jobs:
             Write-Host "Steam Workshop: $($workshopZip.Name)"
           }
 
+      # A package task that leaves release/headstart/cameraunlock-package.toml publishes a Headstart
+      # package (universal-head-tracking docs/packages.md), and this run then has the catalog pin it.
+      # Its files sit outside release/assets/, which the nightly publish uploads to the dev release:
+      # a manifest there would name this tag's files from a release that does not have them.
+      - name: Require the Headstart catalog token
+        shell: pwsh
+        env:
+          CAMERAUNLOCK_CATALOG_TOKEN: ${{ secrets.CAMERAUNLOCK_CATALOG_TOKEN }}
+        run: |
+          if (-not (Test-Path -LiteralPath 'release/headstart/cameraunlock-package.toml')) {
+            Write-Host 'No release/headstart/cameraunlock-package.toml, so this release is no Headstart package.'
+            exit 0
+          }
+          if (-not $env:CAMERAUNLOCK_CATALOG_TOKEN) {
+            Write-Host "::error::The package task wrote a Headstart package manifest, but CAMERAUNLOCK_CATALOG_TOKEN is not set, so the catalog could not be asked to pin it. Set it (a fine-grained token with Actions: write on itsloopyo/cameraunlock-catalog only) with 'gh secret set CAMERAUNLOCK_CATALOG_TOKEN --repo ${{ github.repository }}' and re-run."
+            exit 1
+          }
+          Write-Host 'Headstart package manifest and catalog token present.'
+
       - name: Create GitHub Release
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           PROJECT_NAME: ${{ inputs.project-name }}
@@ -352,6 +373,11 @@ jobs:
             $assets += $launcherZip.FullName
             $assets += $releaseAssets
             Write-Host "Launcher: $($launcherZip.Name), $($releaseAssets.Count) release asset(s)"
+          }
+          if (Test-Path -LiteralPath 'release/headstart/cameraunlock-package.toml') {
+            $headstartFiles = @(Get-ChildItem release/headstart -File | ForEach-Object FullName)
+            $assets += $headstartFiles
+            Write-Host "Headstart package: $($headstartFiles.Count) file(s)"
           }
 
           gh release create $env:RELEASE_TAG `
@@ -479,3 +505,83 @@ jobs:
           } | ConvertTo-Json -Depth 5
           Invoke-RestMethod -Uri $env:DISCORD_RELEASE_WEBHOOK -Method Post -ContentType 'application/json' -Body $payload
           Write-Host "Announced $tag to Discord."
+
+      # Last, and run whether or not the Lopari pin and the announcement worked: neither links the
+      # catalog, and a catalog that is slow or down holds back only Headstart's download.
+      - name: Pin the release in the Headstart catalog
+        if: ${{ !cancelled() && steps.release.outcome == 'success' && hashFiles('release/headstart/cameraunlock-package.toml') != '' }}
+        shell: pwsh
+        env:
+          CAMERAUNLOCK_CATALOG_TOKEN: ${{ secrets.CAMERAUNLOCK_CATALOG_TOKEN }}
+          # See the note in the version step: the tag is read from the environment.
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $repo = "${{ github.repository }}"
+          $version = $env:REF_NAME -replace '^v', ''
+          $api = 'https://api.github.com/repos/itsloopyo/cameraunlock-catalog/actions'
+          $headers = @{ Authorization = "Bearer $env:CAMERAUNLOCK_CATALOG_TOKEN"; Accept = 'application/vnd.github+json' }
+          # Pin reads every package's latest release afresh, so starting it again is the whole recovery.
+          # Re-running this job is not: it would stop at creating the release that already exists.
+          $recover = "Once that is fixed, run 'gh workflow run pin.yml --repo itsloopyo/cameraunlock-catalog'; the release and its announcement are out, only the catalog is behind."
+          function Get-PinnedVersion {
+            $bust = "cb$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+            # Read as bytes: Invoke-RestMethod's result depends on the content type Pages gives .signed.
+            $response = Invoke-WebRequest -UseBasicParsing "https://catalog.cameraunlock.com/catalog.signed?$bust"
+            $signed = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+            # The first line is the signature; the rest is the catalog's JSON.
+            $catalog = ($signed -split "`n", 2)[1] | ConvertFrom-Json
+            $entry = @($catalog.packages) | Where-Object { $_.repo -eq $repo }
+            if (-not $entry) { return $null }
+            return @($entry)[0].channels.stable.version
+          }
+
+          # Runner and API clocks can differ by seconds. A Pin run made a little before this ask still
+          # started after this release was created, so it pins it as well.
+          $asked = [DateTime]::UtcNow.AddSeconds(-30)
+          Invoke-RestMethod -Method Post -Uri "$api/workflows/pin.yml/dispatches" -Headers $headers `
+            -ContentType 'application/json' -Body '{"ref":"main"}'
+          Write-Host "Asked the Headstart catalog to pin $version; waiting for the Pin run..."
+          $deadline = [DateTime]::UtcNow.AddMinutes(5)
+          $run = $null
+          while ([DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Seconds 15
+            $runs = (Invoke-RestMethod -Uri "$api/workflows/pin.yml/runs?event=workflow_dispatch&per_page=10" -Headers $headers).workflow_runs
+            # Newest first. Pin's concurrency group cancels a waiting run that a newer one replaces,
+            # and the newer one pins this release too, so the newest is the one to follow.
+            $run = @($runs | Where-Object { ([DateTimeOffset]$_.created_at).UtcDateTime -ge $asked }) | Select-Object -First 1
+            if (-not $run -or $run.status -ne 'completed') {
+              Write-Host "  Pin run $(if ($run) { "$($run.html_url) is $($run.status)" } else { 'not started yet' })..."
+              continue
+            }
+            if ($run.conclusion -eq 'success') { break }
+            if ($run.conclusion -eq 'cancelled') { continue }
+            Write-Host "::error::The Pin run $($run.html_url) ended $($run.conclusion), so the Headstart catalog does not list $version. Its log names what it refused. $recover"
+            exit 1
+          }
+          if (-not $run -or $run.conclusion -ne 'success') {
+            Write-Host "::error::No Pin run asked for at $($asked.ToString('u')) finished within 5 minutes$(if ($run) { "; the last was $($run.html_url), $($run.status) $($run.conclusion)" }). Check https://github.com/itsloopyo/cameraunlock-catalog/actions. $recover"
+            exit 1
+          }
+
+          Write-Host "Pin run $($run.html_url) succeeded; waiting for https://catalog.cameraunlock.com/catalog.signed to list $version..."
+          $pinned = $null
+          $failure = $null
+          $deadline = [DateTime]::UtcNow.AddMinutes(5)
+          while ([DateTime]::UtcNow -lt $deadline) {
+            try {
+              $pinned = Get-PinnedVersion
+              $failure = $null
+            } catch {
+              # Pages deploys the Pin run's push a little after it; a fetch that keeps failing runs into the deadline.
+              $failure = $_.Exception.Message
+            }
+            if ($pinned -eq $version) {
+              Write-Host "The Headstart catalog lists $version."
+              exit 0
+            }
+            Write-Host "  catalog lists $(if ($failure) { "nothing: $failure" } elseif ($pinned) { $pinned } else { 'no stable release' }) for $repo..."
+            Start-Sleep -Seconds 15
+          }
+          $last = if ($failure) { "the last fetch failed: $failure" } else { "it still lists $(if ($pinned) { $pinned } else { 'no stable release' })" }
+          Write-Host "::error::Pin succeeded but https://catalog.cameraunlock.com/catalog.signed did not list $version within 5 minutes ($last). Check the catalog repo's Pages deployment at https://github.com/itsloopyo/cameraunlock-catalog/actions. $recover"
+          exit 1
