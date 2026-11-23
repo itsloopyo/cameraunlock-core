@@ -492,38 +492,38 @@ void TestGameFov() {
     Check(flat.game_fov == 0.0f && log.empty(), "the flat reader does not read GameFov, and says nothing");
 }
 
-// FrameRateUnlock reads as a bool, false by default, and refuses a word that is not one for its default. The C#
-// twin is HeadTrackingConfigTableTests.FrameRateUnlockReadsABoolAndDefaultsToTheGamesOwnLimit.
+// FrameRateUnlock reads as a bool, true by default, and refuses a word that is not one for its default. The C#
+// twin is HeadTrackingConfigTableTests.FrameRateUnlockReadsABoolAndDefaultsToUnlocked.
 void TestFrameRateUnlock() {
     std::cout << "\n[FrameRateUnlock reads and defaults in a mod that names it]\n";
     static_assert(schema::ConceptTraits<Concept::FrameRateUnlock>::kGlobal &&
                   schema::ConceptTraits<Concept::FrameRateUnlock>::kFamily == schema::ValueFamily::kBool);
     const ConfigTable<HeadTrackingConfig> table = HeadTrackingConfigTable({Concept::GameFov, Concept::FrameRateUnlock});
-    Check(!table.defaults().frame_rate_unlock, "the table starts it at false, the game's own limit");
+    Check(table.defaults().frame_rate_unlock, "the table starts it at true, the game's limit lifted");
 
     const std::string fresh = RenderCanonicalFresh(table, kHeader);
     const std::size_t view = fresh.find("\r\n[View]\r\n");
     const std::size_t fov = fresh.find("\r\nGameFov=default\r\n");
     const std::size_t key = fresh.find(
-        "\r\n; true: lifts the game's own frame-rate limit where the mod can, at the game's normal speed."
-        "\r\n; Leave it false if another mod already unlocks this game's frame rate.\r\nFrameRateUnlock=default\r\n");
+        "\r\n; true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed."
+        "\r\n; Set it false if another mod already unlocks this game's frame rate.\r\nFrameRateUnlock=default\r\n");
     Check(view != std::string::npos && fov != std::string::npos && key != std::string::npos && view < fov && fov < key,
           "the fresh file writes FrameRateUnlock=default with its comment under [View], after GameFov");
 
     HeadTrackingConfig config;
-    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFrameRateUnlock=true\r\n"), table, config);
-    Check(config.frame_rate_unlock && report.diagnostics.empty(), "FrameRateUnlock=true reads as true with nothing said");
+    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFrameRateUnlock=false\r\n"), table, config);
+    Check(!config.frame_rate_unlock && report.diagnostics.empty(), "FrameRateUnlock=false reads as false with nothing said");
 
     config = HeadTrackingConfig{};
-    config.frame_rate_unlock = true;
+    config.frame_rate_unlock = false;
     report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFrameRateUnlock=maybe\r\n"), table, config);
-    Check(!config.frame_rate_unlock && report.diagnostics.size() == 1,
-          "FrameRateUnlock=maybe is refused with a diagnostic and the row takes its default, false");
+    Check(config.frame_rate_unlock && report.diagnostics.size() == 1,
+          "FrameRateUnlock=maybe is refused with a diagnostic and the row takes its default, true");
 
     HeadTrackingConfig flat;
     std::vector<std::string> log;
-    flat.ApplyValues({{"FrameRateUnlock", "true"}}, [&log](const std::string& line) { log.push_back(line); });
-    Check(!flat.frame_rate_unlock && log.empty(), "the flat reader does not read FrameRateUnlock, and says nothing");
+    flat.ApplyValues({{"FrameRateUnlock", "false"}}, [&log](const std::string& line) { log.push_back(line); });
+    Check(flat.frame_rate_unlock && log.empty(), "the flat reader does not read FrameRateUnlock, and says nothing");
 }
 
 // Fxaa reads as a bool, false by default, and refuses a word that is not one for its default. The C#

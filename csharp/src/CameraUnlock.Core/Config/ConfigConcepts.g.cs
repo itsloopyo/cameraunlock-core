@@ -191,7 +191,7 @@ namespace CameraUnlock.Core.Config
         /// <summary>[View] FrameRateUnlock.</summary>
         public static readonly ConceptDescriptor<bool> FrameRateUnlock = new ConceptDescriptor<bool>(
             "FrameRateUnlock", "View", "FrameRateUnlock", ConceptValueFamily.Bool,
-            new BoolCodec(), new[] { "true: lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Leave it false if another mod already unlocks this game's frame rate." }, null, "false",
+            new BoolCodec(), new[] { "true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Set it false if another mod already unlocks this game's frame rate." }, null, "true",
             true);
 
         /// <summary>[View] Fxaa.</summary>

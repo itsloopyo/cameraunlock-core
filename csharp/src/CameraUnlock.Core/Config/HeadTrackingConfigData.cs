@@ -246,13 +246,13 @@ namespace CameraUnlock.Core.Config
         public float GameFov { get; set; }
 
         /// <summary>
-        /// true lifts the game's own frame-rate limit, in a mod that can, with game time, movement,
+        /// true (the default) lifts the game's own frame-rate limit, in a mod that can, with game time, movement,
         /// physics and timers kept at their normal speed; false leaves the game's frame rate as it is.
         /// Core binds it and does not apply it: each mod that can unlock its game's frame rate reads
         /// it. Read only through <see cref="HeadTrackingConfigTable"/>; <see cref="ApplyValues"/>
         /// does not read it.
         /// </summary>
-        public bool FrameRateUnlock { get; set; }
+        public bool FrameRateUnlock { get; set; } = true;
 
         /// <summary>
         /// true smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw

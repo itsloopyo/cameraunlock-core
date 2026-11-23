@@ -125,11 +125,11 @@ struct HeadTrackingConfig {
     /// converts it to its engine's axis. Read only through config::HeadTrackingConfigTable;
     /// ApplyValues does not read it.
     float game_fov = 0.0f;
-    /// true lifts the game's own frame-rate limit, in a mod that can, with game time, movement,
+    /// true (the default) lifts the game's own frame-rate limit, in a mod that can, with game time, movement,
     /// physics and timers kept at their normal speed; false leaves the game's frame rate as it is.
     /// Core binds it and does not apply it: each mod that can unlock its game's frame rate reads
     /// it. Read only through config::HeadTrackingConfigTable; ApplyValues does not read it.
-    bool frame_rate_unlock = false;
+    bool frame_rate_unlock = true;
     /// true smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw
     /// one into the game's frame; false leaves the picture as the game draws it. Core binds it and
     /// does not apply it: each mod that can draw the pass reads it. Read only through

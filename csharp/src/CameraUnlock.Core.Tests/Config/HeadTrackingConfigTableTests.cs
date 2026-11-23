@@ -226,40 +226,40 @@ namespace CameraUnlock.Core.Tests.Config
             Assert.Empty(log);
         }
 
-        // FrameRateUnlock reads as a bool, false by default, and refuses a word that is not one for its default.
+        // FrameRateUnlock reads as a bool, true by default, and refuses a word that is not one for its default.
         // The C++ twin is TestFrameRateUnlock in head_tracking_config_table_tests.cpp.
         [Fact]
-        public void FrameRateUnlockReadsABoolAndDefaultsToTheGamesOwnLimit()
+        public void FrameRateUnlockReadsABoolAndDefaultsToUnlocked()
         {
             Assert.True(ConfigConcepts.FrameRateUnlock.Global);
             Assert.Equal(ConceptValueFamily.Bool, ConfigConcepts.FrameRateUnlock.Family);
             ConfigTable<HeadTrackingConfigData> table = HeadTrackingConfigTable.Create(
                 ConfigConcepts.GameFov, ConfigConcepts.FrameRateUnlock);
-            Assert.False(HeadTrackingConfigTableFixtures.Defaults(table).FrameRateUnlock);
+            Assert.True(HeadTrackingConfigTableFixtures.Defaults(table).FrameRateUnlock);
 
             string fresh = Encoding.ASCII.GetString(table.RenderFresh(new RenderHeader("G")));
             int view = fresh.IndexOf("\r\n[View]\r\n", StringComparison.Ordinal);
             int fov = fresh.IndexOf("\r\nGameFov=default\r\n", StringComparison.Ordinal);
             int key = fresh.IndexOf(
-                "\r\n; true: lifts the game's own frame-rate limit where the mod can, at the game's normal speed."
-                + "\r\n; Leave it false if another mod already unlocks this game's frame rate.\r\nFrameRateUnlock=default\r\n",
+                "\r\n; true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed."
+                + "\r\n; Set it false if another mod already unlocks this game's frame rate.\r\nFrameRateUnlock=default\r\n",
                 StringComparison.Ordinal);
             Assert.True(view >= 0 && fov > view && key > fov, fresh);
 
             var config = new HeadTrackingConfigData();
-            ApplyReport report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nFrameRateUnlock=true\r\n")), config);
-            Assert.True(config.FrameRateUnlock);
+            ApplyReport report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nFrameRateUnlock=false\r\n")), config);
+            Assert.False(config.FrameRateUnlock);
             Assert.Empty(report.Diagnostics);
 
-            config = new HeadTrackingConfigData { FrameRateUnlock = true };
+            config = new HeadTrackingConfigData { FrameRateUnlock = false };
             report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nFrameRateUnlock=maybe\r\n")), config);
-            Assert.False(config.FrameRateUnlock);
+            Assert.True(config.FrameRateUnlock);
             Assert.Single(report.Diagnostics);
 
             var flat = new HeadTrackingConfigData();
             var log = new List<string>();
-            flat.ApplyValues(new Dictionary<string, string> { { "FrameRateUnlock", "true" } }, log.Add);
-            Assert.False(flat.FrameRateUnlock);
+            flat.ApplyValues(new Dictionary<string, string> { { "FrameRateUnlock", "false" } }, log.Add);
+            Assert.True(flat.FrameRateUnlock);
             Assert.Empty(log);
         }
 

@@ -9,6 +9,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed - `[View] FrameRateUnlock` is true by default
+
+A mod that can lift its game's own frame-rate limit now lifts it unless the player sets
+`FrameRateUnlock=false`. false still leaves the game's frame rate as the game has it, for a player
+who already runs another frame-rate mod for that game. The schema's `default`,
+`HeadTrackingConfig::frame_rate_unlock`, `HeadTrackingConfigData.FrameRateUnlock`, the row's comment
+and the fixtures all say true.
+
+Consuming repos: a mod that binds the concept unlocks by default. A Defaults.ini or
+`CameraUnlock.ini` already on a player's disk that holds `FrameRateUnlock=false` keeps false: a
+written value is the player's, and no migration rewrites it. A Defaults.ini that core wrote fresh
+before this change holds `FrameRateUnlock=false` whether or not the player chose it, since a fresh
+Defaults.ini writes each row's value, so the new default reaches only a file without the row. A launcher that restates the row's
+default (Headstart's `GLOBAL_ROWS`) changes it to true.
+
 ### Added - the C interface gives a mod's settings rows as JSON, for a launcher's settings page (ABI 14)
 
 `cameraunlock_config_schema(buffer, capacity)`, and Java's `configSchema()`, answer the rows of the

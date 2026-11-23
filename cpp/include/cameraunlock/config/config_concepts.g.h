@@ -418,9 +418,9 @@ struct ConceptTraits<Concept::FrameRateUnlock> {
     static constexpr const char* kSection = "View";
     static constexpr const char* kKey = "FrameRateUnlock";
     static constexpr ValueFamily kFamily = ValueFamily::kBool;
-    static constexpr const char* kFileComment[] = {"true: lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Leave it false if another mod already unlocks this game's frame rate."};
+    static constexpr const char* kFileComment[] = {"true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Set it false if another mod already unlocks this game's frame rate."};
     static constexpr const char* kCanonicalDefault = nullptr;
-    static constexpr const char* kDefaultText = "false";
+    static constexpr const char* kDefaultText = "true";
     static constexpr bool kGlobal = true;
 };
 
@@ -492,7 +492,7 @@ inline constexpr ConceptInfo kConcepts[] = {
     {Concept::FirstPersonKey, "FirstPersonKey", "Hotkeys", "FirstPersonKey", ValueFamily::kHotkey, {"Switches the view between first person and the game's own camera, where the game has first person.", nullptr}, 1, "ScrollLock, Ctrl+Shift+B", "ScrollLock, Ctrl+Shift+B", true},
     {Concept::LightMultiplier, "LightMultiplier", "Light", "LightMultiplier", ValueFamily::kFloating, {"How far the light turns for each degree your head turns.", "1 matches the view, 0 keeps the light on your aim."}, 2, nullptr, "1.5", true},
     {Concept::GameFov, "GameFov", "View", "GameFov", ValueFamily::kFloating, {"The game's field of view in vertical degrees; 60 is about 91 horizontal at 16:9.", "0 keeps the game's own. Scopes and zoom keep their share of it."}, 2, nullptr, "0", true},
-    {Concept::FrameRateUnlock, "FrameRateUnlock", "View", "FrameRateUnlock", ValueFamily::kBool, {"true: lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Leave it false if another mod already unlocks this game's frame rate."}, 2, nullptr, "false", true},
+    {Concept::FrameRateUnlock, "FrameRateUnlock", "View", "FrameRateUnlock", ValueFamily::kBool, {"true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Set it false if another mod already unlocks this game's frame rate."}, 2, nullptr, "true", true},
     {Concept::Fxaa, "Fxaa", "View", "Fxaa", ValueFamily::kBool, {"true: smooths the jagged edges of the game's 3D with FXAA where the mod can.", "It softens fine detail a little; leave it false if the game already has anti-aliasing on."}, 2, nullptr, "false", true},
     {Concept::CutsceneTracking, "CutsceneTracking", "View", "CutsceneTracking", ValueFamily::kBool, {"true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.", "false holds the view at centre while one plays."}, 2, nullptr, "false", true},
 };
