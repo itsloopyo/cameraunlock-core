@@ -8,6 +8,9 @@
 # already public. Test-HeadstartPackage asks the same questions before anything is published;
 # Sync-HeadstartCatalogPin starts Pin after it and waits for the catalog to list the version.
 #
+# The catalog also names Headstart's own newest release, which installed copies update to.
+# Headstart's release workflow calls Sync-HeadstartAppPin once its release is out.
+#
 # Both take a token for the catalog repo. In release-mod.yml that is CAMERAUNLOCK_CATALOG_TOKEN,
 # a fine-grained token with Actions: write and Contents: read on the catalog repo only. A dev
 # build published from a developer's machine passes `gh auth token`.
@@ -153,21 +156,33 @@ function Test-HeadstartPackage {
     }
 }
 
-# The version the served catalog lists for <Repo> on <Channel>, or $null.
-function Get-HeadstartPinnedVersion {
-    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Channel)
-
+# The catalog as it is served now.
+function Get-ServedCatalog {
     $bust = "cb$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
     # Read as bytes: Invoke-RestMethod's result depends on the content type Pages gives .signed.
     $response = Invoke-WebRequest -UseBasicParsing "${script:CatalogUrl}?$bust"
     $signed = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
     # The first line is the signature; the rest is the catalog's JSON.
-    $catalog = ($signed -split "`n", 2)[1] | ConvertFrom-Json
+    return ($signed -split "`n", 2)[1] | ConvertFrom-Json
+}
+
+# The version the served catalog lists for <Repo> on <Channel>, or $null.
+function Get-HeadstartPinnedVersion {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Channel)
+
+    $catalog = Get-ServedCatalog
     $entry = @($catalog.packages) | Where-Object { $_.repo -eq $Repo }
     if (-not $entry) { return $null }
     $listed = @($entry)[0].channels.PSObject.Properties[$Channel]
     if (-not $listed) { return $null }
     return $listed.Value.version
+}
+
+# The version of Headstart's own release the served catalog names, or $null.
+function Get-HeadstartPinnedApp {
+    $app = (Get-ServedCatalog).PSObject.Properties['app']
+    if (-not $app -or -not $app.Value) { return $null }
+    return $app.Value.version
 }
 
 # Starts the catalog's Pin workflow, follows that run and waits for the served catalog to list
@@ -181,6 +196,32 @@ function Sync-HeadstartCatalogPin {
         [Parameter(Mandatory)][ValidateSet('stable', 'dev')][string]$Channel,
         [Parameter(Mandatory)][string]$Token
     )
+
+    Sync-CatalogPin -Version $Version -Token $Token -Repo $Repo -Channel $Channel
+}
+
+# The same for Headstart's own release: waits for the served catalog to name <Version> as its
+# app entry. The catalog names an app release only once its packages.toml has an [app] table.
+function Sync-HeadstartAppPin {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Token
+    )
+
+    Sync-CatalogPin -Version $Version -Token $Token
+}
+
+# With <Repo> and <Channel> the version is that package's; without them, Headstart's own.
+function Sync-CatalogPin {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Token,
+        [string]$Repo,
+        [string]$Channel
+    )
+
+    $Where = if ($Repo) { "on its $Channel channel for $Repo" } else { "as Headstart's own release" }
 
     $api = "https://api.github.com/repos/$script:CatalogRepo/actions"
     $actions = "https://github.com/$script:CatalogRepo/actions"
@@ -221,21 +262,21 @@ function Sync-HeadstartCatalogPin {
     $deadline = [DateTime]::UtcNow.AddMinutes(5)
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
-            $pinned = Get-HeadstartPinnedVersion -Repo $Repo -Channel $Channel
+            $pinned = if ($Repo) { Get-HeadstartPinnedVersion -Repo $Repo -Channel $Channel } else { Get-HeadstartPinnedApp }
             $failure = $null
         } catch {
             # Pages deploys the Pin run's push a little after it; a fetch that keeps failing runs into the deadline.
             $failure = $_.Exception.Message
         }
         if ($pinned -eq $Version) {
-            Write-Host "The Headstart catalog lists $Version on its $Channel channel."
+            Write-Host "The Headstart catalog lists $Version $Where."
             return
         }
-        Write-Host "  catalog lists $(if ($failure) { "nothing: $failure" } elseif ($pinned) { $pinned } else { "no $Channel release" }) for $Repo..."
+        Write-Host "  catalog lists $(if ($failure) { "nothing: $failure" } elseif ($pinned) { "$pinned $Where" } else { "no version $Where" })..."
         Start-Sleep -Seconds 15
     }
-    $last = if ($failure) { "the last fetch failed: $failure" } else { "it still lists $(if ($pinned) { $pinned } else { "no $Channel release" })" }
-    throw "Pin succeeded but $script:CatalogUrl did not list $Version within 5 minutes ($last). Check the catalog repo's Pages deployment at $actions. $recover"
+    $last = if ($failure) { "the last fetch failed: $failure" } else { "it still lists $(if ($pinned) { $pinned } else { 'no version' })" }
+    throw "Pin succeeded but $script:CatalogUrl did not list $Version $Where within 5 minutes ($last). Check the catalog repo's Pages deployment at $actions. $recover"
 }
 
-Export-ModuleMember -Function New-HeadstartDevManifest, Test-HeadstartPackage, Sync-HeadstartCatalogPin
+Export-ModuleMember -Function New-HeadstartDevManifest, Test-HeadstartPackage, Sync-HeadstartCatalogPin, Sync-HeadstartAppPin
