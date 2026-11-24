@@ -130,11 +130,11 @@ struct HeadTrackingConfig {
     /// Core binds it and does not apply it: each mod that can unlock its game's frame rate reads
     /// it. Read only through config::HeadTrackingConfigTable; ApplyValues does not read it.
     bool frame_rate_unlock = true;
-    /// true smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw
+    /// true (the default) smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw
     /// one into the game's frame; false leaves the picture as the game draws it. Core binds it and
     /// does not apply it: each mod that can draw the pass reads it. Read only through
     /// config::HeadTrackingConfigTable; ApplyValues does not read it.
-    bool fxaa = false;
+    bool fxaa = true;
     /// true keeps head tracking on while the game plays a cutscene, in a mod that can tell its
     /// cutscenes apart from its other gated states; false holds the pose off in cutscenes as in
     /// menus and loading. Core binds it and does not apply it: each mod that can tell a cutscene

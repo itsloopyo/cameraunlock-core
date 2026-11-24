@@ -197,7 +197,7 @@ namespace CameraUnlock.Core.Config
         /// <summary>[View] Fxaa.</summary>
         public static readonly ConceptDescriptor<bool> Fxaa = new ConceptDescriptor<bool>(
             "Fxaa", "View", "Fxaa", ConceptValueFamily.Bool,
-            new BoolCodec(), new[] { "true: smooths the jagged edges of the game's 3D with FXAA where the mod can.", "It softens fine detail a little; leave it false if the game already has anti-aliasing on." }, null, "false",
+            new BoolCodec(), new[] { "true (the default): smooths the jagged edges of the game's 3D with FXAA where the mod can.", "It softens fine detail a little; set it false if the game already has anti-aliasing on." }, null, "true",
             true);
 
         /// <summary>[View] CutsceneTracking.</summary>

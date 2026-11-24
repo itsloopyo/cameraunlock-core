@@ -526,37 +526,37 @@ void TestFrameRateUnlock() {
     Check(flat.frame_rate_unlock && log.empty(), "the flat reader does not read FrameRateUnlock, and says nothing");
 }
 
-// Fxaa reads as a bool, false by default, and refuses a word that is not one for its default. The C#
-// twin is HeadTrackingConfigTableTests.FxaaReadsABoolAndDefaultsToThePictureAsDrawn.
+// Fxaa reads as a bool, true by default, and refuses a word that is not one for its default. The C#
+// twin is HeadTrackingConfigTableTests.FxaaReadsABoolAndDefaultsToSmoothed.
 void TestFxaa() {
     std::cout << "\n[Fxaa reads and defaults in a mod that names it]\n";
     static_assert(schema::ConceptTraits<Concept::Fxaa>::kGlobal &&
                   schema::ConceptTraits<Concept::Fxaa>::kFamily == schema::ValueFamily::kBool);
     const ConfigTable<HeadTrackingConfig> table = HeadTrackingConfigTable({Concept::FrameRateUnlock, Concept::Fxaa});
-    Check(!table.defaults().fxaa, "the table starts it at false, the picture as the game draws it");
+    Check(table.defaults().fxaa, "the table starts it at true, the edges smoothed");
 
     const std::string fresh = RenderCanonicalFresh(table, kHeader);
     const std::size_t view = fresh.find("\r\n[View]\r\n");
     const std::size_t unlock = fresh.find("\r\nFrameRateUnlock=default\r\n");
     const std::size_t key = fresh.find(
-        "\r\n; true: smooths the jagged edges of the game's 3D with FXAA where the mod can."
-        "\r\n; It softens fine detail a little; leave it false if the game already has anti-aliasing on.\r\nFxaa=default\r\n");
+        "\r\n; true (the default): smooths the jagged edges of the game's 3D with FXAA where the mod can."
+        "\r\n; It softens fine detail a little; set it false if the game already has anti-aliasing on.\r\nFxaa=default\r\n");
     Check(view != std::string::npos && unlock != std::string::npos && key != std::string::npos && view < unlock && unlock < key,
           "the fresh file writes Fxaa=default with its comment under [View], after FrameRateUnlock");
 
     HeadTrackingConfig config;
-    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFxaa=true\r\n"), table, config);
-    Check(config.fxaa && report.diagnostics.empty(), "Fxaa=true reads as true with nothing said");
+    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFxaa=false\r\n"), table, config);
+    Check(!config.fxaa && report.diagnostics.empty(), "Fxaa=false reads as false with nothing said");
 
     config = HeadTrackingConfig{};
-    config.fxaa = true;
+    config.fxaa = false;
     report = ApplyCanonical(ParseCanonicalIni("[View]\r\nFxaa=maybe\r\n"), table, config);
-    Check(!config.fxaa && report.diagnostics.size() == 1, "Fxaa=maybe is refused with a diagnostic and the row takes its default, false");
+    Check(config.fxaa && report.diagnostics.size() == 1, "Fxaa=maybe is refused with a diagnostic and the row takes its default, true");
 
     HeadTrackingConfig flat;
     std::vector<std::string> log;
-    flat.ApplyValues({{"Fxaa", "true"}}, [&log](const std::string& line) { log.push_back(line); });
-    Check(!flat.fxaa && log.empty(), "the flat reader does not read Fxaa, and says nothing");
+    flat.ApplyValues({{"Fxaa", "false"}}, [&log](const std::string& line) { log.push_back(line); });
+    Check(flat.fxaa && log.empty(), "the flat reader does not read Fxaa, and says nothing");
 }
 
 // CutsceneTracking reads as a bool, false by default, and refuses a word that is not one for its

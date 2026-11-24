@@ -396,9 +396,9 @@ GameFov=0.0
 ; true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.
 ; Set it false if another mod already unlocks this game's frame rate.
 FrameRateUnlock=true
-; true: smooths the jagged edges of the game's 3D with FXAA where the mod can.
-; It softens fine detail a little; leave it false if the game already has anti-aliasing on.
-Fxaa=false
+; true (the default): smooths the jagged edges of the game's 3D with FXAA where the mod can.
+; It softens fine detail a little; set it false if the game already has anti-aliasing on.
+Fxaa=true
 ; true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.
 ; false holds the view at centre while one plays.
 CutsceneTracking=false
@@ -1236,9 +1236,9 @@ GameFov=0.0
 ; true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.
 ; Set it false if another mod already unlocks this game's frame rate.
 FrameRateUnlock=true
-; true: smooths the jagged edges of the game's 3D with FXAA where the mod can.
-; It softens fine detail a little; leave it false if the game already has anti-aliasing on.
-Fxaa=false
+; true (the default): smooths the jagged edges of the game's 3D with FXAA where the mod can.
+; It softens fine detail a little; set it false if the game already has anti-aliasing on.
+Fxaa=true
 ; true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.
 ; false holds the view at centre while one plays.
 CutsceneTracking=false

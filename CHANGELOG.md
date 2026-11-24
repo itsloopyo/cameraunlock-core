@@ -9,6 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed - `[View] Fxaa` is true by default
+
+A mod that can draw an FXAA pass into its game's frame now draws it unless the player sets
+`Fxaa=false`. false still leaves the picture as the game draws it, for a player who already runs
+the game's own anti-aliasing. The schema's `default`, `HeadTrackingConfig::fxaa`,
+`HeadTrackingConfigData.Fxaa`, the row's comment and the fixtures all say true.
+
+Consuming repos: a mod that binds the concept smooths by default. A Defaults.ini or
+`CameraUnlock.ini` already on a player's disk that holds `Fxaa=false` keeps false: a written value
+is the player's, and no migration rewrites it. A Defaults.ini that core wrote fresh before this
+change holds `Fxaa=false` whether or not the player chose it, so the new default reaches only a
+file without the row. A launcher that restates the row's default (Headstart's `GLOBAL_ROWS`)
+changes it to true.
+
 ### Changed - `[View] FrameRateUnlock` is true by default
 
 A mod that can lift its game's own frame-rate limit now lifts it unless the player sets

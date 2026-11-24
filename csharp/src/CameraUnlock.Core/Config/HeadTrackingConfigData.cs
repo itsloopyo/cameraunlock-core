@@ -255,12 +255,12 @@ namespace CameraUnlock.Core.Config
         public bool FrameRateUnlock { get; set; } = true;
 
         /// <summary>
-        /// true smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw
+        /// true (the default) smooths the jagged edges of the game's 3D with an FXAA pass, in a mod that can draw
         /// one into the game's frame; false leaves the picture as the game draws it. Core binds it
         /// and does not apply it: each mod that can draw the pass reads it. Read only through
         /// <see cref="HeadTrackingConfigTable"/>; <see cref="ApplyValues"/> does not read it.
         /// </summary>
-        public bool Fxaa { get; set; }
+        public bool Fxaa { get; set; } = true;
 
         /// <summary>
         /// true keeps head tracking on while the game plays a cutscene, in a mod that can tell its
