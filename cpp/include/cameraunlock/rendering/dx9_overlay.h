@@ -3,10 +3,14 @@
 // DX9 Overlay System
 // Minimal-dep DX9 overlay for drawing crosshair-style 2D primitives over a game.
 //
-// The Present entry point is read from the vtable of a windowed
-// probe device the overlay creates and releases inside Install(). That is what
-// makes Install() work at any point in a game's life rather than only before the
-// game creates its own device.
+// The Present entry points are read from the vtables of a windowed
+// probe device the overlay creates and releases inside Install(), and of its
+// implicit swap chain. That is what makes Install() work at any point in a
+// game's life rather than only before the game creates its own device.
+//
+// Both IDirect3DDevice9::Present and IDirect3DSwapChain9::Present are hooked:
+// a game can present through either, and one that presents only through its
+// swap chain never reaches the device's.
 //
 // The DX9 analog of dx9_overlay.h's DX11 sibling: fixed-function pipeline,
 // pretransformed (D3DFVF_XYZRHW) vertices drawn with DrawPrimitiveUP, so there
@@ -120,7 +124,7 @@ public:
 
     bool IsInstalled() const { return m_hookInstalled; }
 
-    // Present itself is hooked. Install() can succeed with only the
+    // Both Presents are hooked. Install() can succeed with only the
     // CreateDevice hook armed, which draws nothing for a device that already
     // exists.
     bool PresentHooked() const;
@@ -230,6 +234,10 @@ struct DX9State {
     void* presentTarget = nullptr;
     HRESULT (__stdcall* origPresent)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*) = nullptr;
 
+    void* swapChainPresentTarget = nullptr;
+    HRESULT (__stdcall* origSwapChainPresent)(IDirect3DSwapChain9*, const RECT*, const RECT*, HWND, const RGNDATA*,
+                                              DWORD) = nullptr;
+
     // A device can own its vtable storage, which Release() invalidates.
     std::array<void*, 119> deviceVTable{};
     bool   deviceCaptured = false;
@@ -256,6 +264,8 @@ struct DX9State {
     DX9DeviceReadyFn  deviceReadyFn = nullptr;
     std::atomic<DX9BeforePresentFn> beforePresentFn{nullptr};
     bool              firstPresentLogged = false;
+    bool              firstChainPresentLogged = false;
+    bool              chainDeviceFailureLogged = false;
 };
 
 inline DX9State& State() {
@@ -327,6 +337,31 @@ inline void RenderFrame(IDirect3DDevice9* dev) {
     block->Release();
 }
 
+// Set while this thread is inside either hooked Present, so a Present whose
+// implementation reaches the other one draws the frame once.
+inline bool& Presenting() {
+    static thread_local bool inside = false;
+    return inside;
+}
+
+// Set while a swap chain Present with D3DPRESENT_DONOTWAIT is answered
+// D3DERR_WASSTILLDRAWING: the game presents the same back buffer again, which
+// already carries this frame's drawing.
+inline bool& FrameAlreadyDrawn() {
+    static thread_local bool drawn = false;
+    return drawn;
+}
+
+inline void BeforeFrame(IDirect3DDevice9* dev) {
+    auto& s = State();
+    if (!s.firstPresentLogged) {
+        s.firstPresentLogged = true;
+        Log("dx9_overlay: Present hook fired (first invocation)");
+    }
+    RenderFrame(dev);
+    if (const auto before = s.beforePresentFn.load(std::memory_order_acquire)) before(dev);
+}
+
 inline HRESULT __stdcall HookedPresent(IDirect3DDevice9* dev, const RECT* src, const RECT* dst,
                                        HWND wnd, const RGNDATA* dirty) {
     auto& s = State();
@@ -341,13 +376,106 @@ inline HRESULT __stdcall HookedPresent(IDirect3DDevice9* dev, const RECT* src, c
     // memory MH_RemoveHook has already returned to MinHook's pool. Returning an
     // error is correct - the frame genuinely was not presented.
     if (!orig) return D3DERR_INVALIDCALL;
-    if (!s.firstPresentLogged) {
-        s.firstPresentLogged = true;
-        Log("dx9_overlay: Present hook fired (first invocation)");
+    if (Presenting()) return orig(dev, src, dst, wnd, dirty);
+    BeforeFrame(dev);
+    Presenting() = true;
+    const HRESULT hr = orig(dev, src, dst, wnd, dirty);
+    Presenting() = false;
+    return hr;
+}
+
+// Draws only for the device's implicit swap chain, the one the device's own
+// Present shows: an additional swap chain is another window, and the device's
+// bound target and viewport are not its back buffer.
+inline HRESULT __stdcall HookedSwapChainPresent(IDirect3DSwapChain9* chain, const RECT* src, const RECT* dst,
+                                                HWND wnd, const RGNDATA* dirty, DWORD flags) {
+    auto& s = State();
+    auto orig = s.origSwapChainPresent;
+    // Null after Remove(), as in HookedPresent.
+    if (!orig) return D3DERR_INVALIDCALL;
+    if (Presenting()) return orig(chain, src, dst, wnd, dirty, flags);
+
+    IDirect3DDevice9* dev = nullptr;
+    const HRESULT got = chain->GetDevice(&dev);
+    if (FAILED(got) || !dev) {
+        if (!s.chainDeviceFailureLogged) {
+            s.chainDeviceFailureLogged = true;
+            char line[128];
+            std::snprintf(line, sizeof(line),
+                          "dx9_overlay: a swap chain's device could not be read (HRESULT 0x%08lX), so its frames are not drawn on",
+                          static_cast<unsigned long>(got));
+            Log(line);
+        }
+        return orig(chain, src, dst, wnd, dirty, flags);
     }
-    RenderFrame(dev);
-    if (const auto before = s.beforePresentFn.load(std::memory_order_acquire)) before(dev);
-    return orig(dev, src, dst, wnd, dirty);
+    IDirect3DSwapChain9* implicit = nullptr;
+    const bool isImplicit = SUCCEEDED(dev->GetSwapChain(0, &implicit)) && implicit == chain;
+    if (implicit) implicit->Release();
+    if (isImplicit && !FrameAlreadyDrawn()) {
+        if (!s.firstChainPresentLogged) {
+            s.firstChainPresentLogged = true;
+            Log("dx9_overlay: swap chain Present hook fired (first invocation)");
+        }
+        BeforeFrame(dev);
+    }
+    dev->Release();
+
+    Presenting() = true;
+    const HRESULT hr = orig(chain, src, dst, wnd, dirty, flags);
+    Presenting() = false;
+    FrameAlreadyDrawn() = isImplicit && hr == D3DERR_WASSTILLDRAWING;
+    return hr;
+}
+
+// Hooks both Presents: the device's from s.deviceVTable, the swap chain's
+// from `device`'s implicit swap chain. Both go in or neither does.
+inline bool HookPresents(IDirect3DDevice9* device) {
+    auto& s = State();
+    IDirect3DSwapChain9* chain = nullptr;
+    const HRESULT got = device->GetSwapChain(0, &chain);
+    if (FAILED(got) || !chain) {
+        char line[128];
+        std::snprintf(line, sizeof(line), "dx9_overlay: the device's swap chain could not be read (HRESULT 0x%08lX)",
+                      static_cast<unsigned long>(got));
+        Log(line);
+        return false;
+    }
+    void* chainPresent = (*reinterpret_cast<void***>(chain))[3];  // IDirect3DSwapChain9::Present
+    chain->Release();
+    void* devicePresent = s.deviceVTable[17];  // IDirect3DDevice9::Present
+
+    MH_STATUS st = MH_CreateHook(devicePresent, reinterpret_cast<LPVOID>(&HookedPresent),
+                                 reinterpret_cast<LPVOID*>(&s.origPresent));
+    if (st == MH_OK) {
+        st = MH_CreateHook(chainPresent, reinterpret_cast<LPVOID>(&HookedSwapChainPresent),
+                           reinterpret_cast<LPVOID*>(&s.origSwapChainPresent));
+        if (st != MH_OK) MH_RemoveHook(devicePresent);
+    }
+    if (st == MH_OK) {
+        st = MH_EnableHook(devicePresent);
+        if (st == MH_OK) {
+            st = MH_EnableHook(chainPresent);
+            if (st != MH_OK) MH_DisableHook(devicePresent);
+        }
+        if (st != MH_OK) {
+            MH_RemoveHook(chainPresent);
+            MH_RemoveHook(devicePresent);
+        }
+    }
+    if (st != MH_OK) {
+        s.origPresent = nullptr;
+        s.origSwapChainPresent = nullptr;
+        char line[160];
+        std::snprintf(line, sizeof(line),
+                      "dx9_overlay: the Present hooks did not go in (MinHook status %d; device Present %p, swap chain Present %p)",
+                      static_cast<int>(st), devicePresent, chainPresent);
+        Log(line);
+        return false;
+    }
+    s.presentTarget = devicePresent;
+    s.swapChainPresentTarget = chainPresent;
+    s.presentHooked = true;
+    return true;
 }
 
 // Read the Present entry point from a temporary device so Install() can also
@@ -399,21 +527,17 @@ inline bool HookPresentViaProbeDevice() {
     std::copy_n(*reinterpret_cast<void***>(probe), s.deviceVTable.size(),
                 s.deviceVTable.begin());
     s.deviceCaptured = true;
-    s.presentTarget = s.deviceVTable[17];  // IDirect3DDevice9::Present
 
+    const bool hooked = HookPresents(probe);
     probe->Release();
     DestroyWindow(window);
     d3d->Release();
 
-    if (MH_CreateHook(s.presentTarget, &HookedPresent,
-                      reinterpret_cast<LPVOID*>(&s.origPresent)) != MH_OK ||
-        MH_EnableHook(s.presentTarget) != MH_OK) {
+    if (!hooked) {
         Log("dx9_overlay: Present hook via the probe device failed");
-        s.presentTarget = nullptr;
         return false;
     }
-    s.presentHooked = true;
-    Log("dx9_overlay: Present hook enabled via a probe device");
+    Log("dx9_overlay: device and swap chain Present hooks enabled via a probe device");
 
     if (s.deviceReadyFn) s.deviceReadyFn(s.deviceVTable.data());
     return true;
@@ -437,16 +561,8 @@ inline HRESULT __stdcall HookedCreateDevice(IDirect3D9* self, UINT adapter, D3DD
                     s.deviceVTable.begin());
         Log("dx9_overlay: captured game device via CreateDevice");
 
-        // IDirect3DDevice9::Present is vtable index 17.
-        s.presentTarget = s.deviceVTable[17];
-        if (MH_CreateHook(s.presentTarget, &HookedPresent,
-                          reinterpret_cast<LPVOID*>(&s.origPresent)) == MH_OK &&
-            MH_EnableHook(s.presentTarget) == MH_OK) {
-            s.presentHooked = true;
-            Log("dx9_overlay: Present hook enabled on real device");
-        } else {
-            Log("dx9_overlay: Present hook on real device failed");
-        }
+        if (HookPresents(*outDev)) Log("dx9_overlay: device and swap chain Present hooks enabled on real device");
+        else Log("dx9_overlay: Present hook on real device failed");
 
         if (s.deviceReadyFn) s.deviceReadyFn(s.deviceVTable.data());
     }
@@ -517,9 +633,13 @@ inline bool DX9Overlay::Install() {
     s.createDeviceTarget = d3dVTable[16];  // IDirect3D9::CreateDevice
     d3d->Release();
 
-    if (MH_CreateHook(s.createDeviceTarget, &detail9::HookedCreateDevice,
-                      reinterpret_cast<LPVOID*>(&s.origCreateDevice)) != MH_OK) {
-        detail9::Log("dx9_overlay: MH_CreateHook(CreateDevice) failed");
+    const MH_STATUS created = MH_CreateHook(s.createDeviceTarget, &detail9::HookedCreateDevice,
+                                            reinterpret_cast<LPVOID*>(&s.origCreateDevice));
+    if (created != MH_OK) {
+        char line[96];
+        std::snprintf(line, sizeof(line), "dx9_overlay: MH_CreateHook(CreateDevice) failed (MinHook status %d)",
+                      static_cast<int>(created));
+        detail9::Log(line);
         s.createDeviceTarget = nullptr;
         s.hookInstalled = false;
         m_hookInstalled = false;
@@ -554,10 +674,14 @@ inline void DX9Overlay::Remove() {
     // standing between that and a crash.
     if (s.presentHooked) {
         MH_DisableHook(s.presentTarget);
+        MH_DisableHook(s.swapChainPresentTarget);
         MH_RemoveHook(s.presentTarget);
+        MH_RemoveHook(s.swapChainPresentTarget);
         s.presentHooked = false;
         s.presentTarget = nullptr;
+        s.swapChainPresentTarget = nullptr;
         s.origPresent = nullptr;
+        s.origSwapChainPresent = nullptr;
     }
     if (s.createDeviceTarget) {
         MH_DisableHook(s.createDeviceTarget);
