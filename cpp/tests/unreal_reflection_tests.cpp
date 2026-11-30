@@ -114,9 +114,9 @@ private:
 
 // UObjectBase as every UE4 and UE5 build lays it out, planted by the builder
 // and expected back from FindObjectHeader: ObjectFlags, ClassPrivate and
-// NamePrivate, RF_Public, RF_Standalone, RF_ClassDefaultObject and RF_ArchetypeObject.
+// NamePrivate, RF_Public, RF_Standalone, RF_ClassDefaultObject, RF_ArchetypeObject and RF_Transient.
 constexpr std::size_t kHeaderFlags = 0x08, kHeaderClass = 0x10, kHeaderName = 0x18;
-constexpr std::uint32_t kPublic = 0x1, kStandalone = 0x2, kClassDefault = 0x10, kArchetype = 0x20;
+constexpr std::uint32_t kPublic = 0x1, kStandalone = 0x2, kClassDefault = 0x10, kArchetype = 0x20, kTransient = 0x40;
 // EFunctionFlags: FUNC_Net, NetServer, NetClient, NetValidate.
 constexpr std::uint32_t kFuncNet = 0x40, kFuncNetServer = 0x200000, kFuncNetClient = 0x1000000, kFuncNetValidate = 0x80000000;
 
@@ -182,8 +182,11 @@ public:
     // `natives` is how many of Actor's native functions exist, with Controller's
     // not made yet; -1 makes them all.
     // `umg` adds the UMG and Slate types and functions the crosshair mover looks up.
-    explicit World(const Generation& g, bool actorDefault = true, int natives = -1, bool umg = false)
-        : g_(g), actorDefault_(actorDefault), natives_(natives), umg_(umg) {
+    // `classDefaultOfClass` adds Default__Class, whose class is UClass, as The Outer
+    // Worlds: Spacer's Choice Edition makes it.
+    explicit World(const Generation& g, bool actorDefault = true, int natives = -1, bool umg = false,
+                   bool classDefaultOfClass = false)
+        : g_(g), actorDefault_(actorDefault), natives_(natives), umg_(umg), classDefaultOfClass_(classDefaultOfClass) {
         BuildNames();
         BuildObjects();
         SealNames();
@@ -566,6 +569,7 @@ private:
         Cdo("Default__Object", object, core, objectVt);
         if (actorDefault_) Cdo("Default__Actor", actor, engine, actorVt);
         Cdo("Default__LocalPlayer", localPlayer, engine, localPlayerVt);
+        if (classDefaultOfClass_) NewObject("Default__Class", cls, core);
 
         // Pad the array past the minimum discovery accepts, then with class
         // defaults enough to read the flags off.
@@ -624,6 +628,7 @@ private:
     const bool actorDefault_;
     const int natives_;
     const bool umg_;
+    const bool classDefaultOfClass_;
     std::uintptr_t countAt_ = 0;
     std::uintptr_t pastTheEnd_ = 0;
     std::map<std::string, std::uint32_t> nameIds_;
@@ -738,8 +743,9 @@ void TestTornObjectCount() {
 }
 
 // The header is refused rather than guessed: while the engine has made few
-// class defaults it is asked for again, and a flag bit that a live object
-// shares with the class defaults is no RF_ClassDefaultObject.
+// class defaults it is asked for again, a flag bit that a live object
+// shares with the class defaults is no RF_ClassDefaultObject, and a native
+// class carrying RF_ArchetypeObject leaves no bit to take for it.
 void TestObjectHeaderRefusals() {
     std::cout << "  -- UObject header refusals\n";
     World few(kUE427);
@@ -755,6 +761,31 @@ void TestObjectHeaderRefusals() {
     CHECK(!r.found.has_value());
     CHECK(r.reached == ReflectionStage::Header);
     CHECK(!r.notLoaded);
+
+    World archetypeClass(kUE427);
+    archetypeClass.arena.Put<std::uint32_t>(archetypeClass.obj["Actor"] + kHeaderFlags, kPublic | kStandalone | kArchetype);
+    const ReflectionDiscoveryResult a = DiscoverReflection(archetypeClass.arena, archetypeClass.arena.module, archetypeClass.arena);
+    CHECK(!a.found.has_value());
+    CHECK(a.reached == ReflectionStage::Header);
+    CHECK(!a.notLoaded);
+    CHECK(a.why.find("RF_ArchetypeObject") != std::string::npos);
+}
+
+// The Outer Worlds: Spacer's Choice Edition makes Default__Class, whose class is
+// UClass like every native class's, with RF_Public, RF_ClassDefaultObject and
+// RF_ArchetypeObject (0x31), and its native classes carry 0x43 (read in the game,
+// 2026-11-30). The archetype bit is still read off the class defaults.
+void TestClassDefaultOfClass() {
+    std::cout << "  -- Default__Class among the classes\n";
+    World w(kUE427, true, -1, false, true);
+    for (const char* c : {"Object", "Actor", "Controller", "PlayerController", "Player", "LocalPlayer"})
+        w.arena.Put<std::uint32_t>(w.obj[c] + kHeaderFlags, kPublic | kStandalone | kTransient);
+    const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
+    if (!r.found) std::cout << "     stopped at " << StageName(r.reached) << ": " << r.why << "\n";
+    CHECK(r.found.has_value());
+    if (!r.found) return;
+    CHECK(r.found->objects.header.classDefault == kClassDefault);
+    CHECK(r.found->objects.header.archetype == kArchetype);
 }
 
 // Loaded before the engine created Default__Actor: discovery stops at
@@ -1014,6 +1045,7 @@ int RunUnrealReflectionTests() {
                                 &kSplitFiction, &kCasePreserving})
         TestGeneration(*g);
     TestObjectHeaderRefusals();
+    TestClassDefaultOfClass();
     TestClassDefaultNotYetCreated();
     TestNativeFunctionsNotYetMade();
     TestNameMatches();

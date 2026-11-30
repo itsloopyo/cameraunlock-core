@@ -319,7 +319,10 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
             std::memcpy(&word, raw + spots[i], 4);
             if (*known->second) allDefaults[i] &= word;
             else anyOther[i] |= word;
-            if (cls == meta) anyClass[i] |= word;
+            // A class default whose class is UClass (Default__Class, which The Outer Worlds:
+            // Spacer's Choice Edition makes) carries every bit the class defaults share, so it
+            // would clear RF_ArchetypeObject from them.
+            if (cls == meta && !*known->second) anyClass[i] |= word;
         }
         if (*known->second) ++defaults;
         return false;
