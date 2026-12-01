@@ -99,12 +99,17 @@ UmgCrosshairMover::UmgCrosshairMover(const Reflection& refl, std::uintptr_t proc
         RealOf(localToAbsolute_, "LocalCoordinate", 2) != translationReal_ ||
         RealOf(localToAbsolute_, "ReturnValue", 2) != translationReal_)
         throw std::runtime_error("SlateBlueprintLibrary:LocalToViewport's Vector2Ds are not the size of a render translation");
+    // The struct is taken from the property, not looked up by path: the module
+    // that declares FWidgetTransform is the engine's to choose.
     const auto renderTransform = refl.Find(widgetClass_, "RenderTransform");
-    const std::uintptr_t widgetTransform = objects_.FindPath("/Script/SlateCore.WidgetTransform");
+    if (!renderTransform) throw std::runtime_error("UMG Widget has no RenderTransform property");
+    if (renderTransform->type != "StructProperty")
+        throw std::runtime_error("UMG Widget's RenderTransform is a " + renderTransform->type + ", not a StructProperty");
+    const std::uintptr_t widgetTransform = refl.PropertyStruct(*renderTransform);
+    if (!widgetTransform) throw std::runtime_error("UMG Widget's RenderTransform names no struct");
+    if (const std::string name = objects_.Name(widgetTransform); name != "WidgetTransform")
+        throw std::runtime_error("UMG Widget's RenderTransform is a " + name + ", not a WidgetTransform");
     const std::uintptr_t vector2D = objects_.FindPath("/Script/CoreUObject.Vector2D");
-    if (!renderTransform || renderTransform->type != "StructProperty" || !widgetTransform ||
-        refl.PropertyStruct(*renderTransform) != widgetTransform)
-        throw std::runtime_error("UMG Widget has no RenderTransform of SlateCore's WidgetTransform");
     if (!vector2D) throw std::runtime_error("CoreUObject's Vector2D is not loaded");
     const auto real = [&](std::uintptr_t owner, const char* name, std::int32_t base) {
         const auto f = refl.Find(owner, name);

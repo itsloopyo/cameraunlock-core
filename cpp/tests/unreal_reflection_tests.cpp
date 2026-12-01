@@ -184,9 +184,11 @@ public:
     // `umg` adds the UMG and Slate types and functions the crosshair mover looks up.
     // `classDefaultOfClass` adds Default__Class, whose class is UClass, as The Outer
     // Worlds: Spacer's Choice Edition makes it.
+    // `widgetTransformPackage` is the package FWidgetTransform is declared in.
     explicit World(const Generation& g, bool actorDefault = true, int natives = -1, bool umg = false,
-                   bool classDefaultOfClass = false)
-        : g_(g), actorDefault_(actorDefault), natives_(natives), umg_(umg), classDefaultOfClass_(classDefaultOfClass) {
+                   bool classDefaultOfClass = false, const char* widgetTransformPackage = "/Script/UMG")
+        : g_(g), actorDefault_(actorDefault), natives_(natives), umg_(umg), classDefaultOfClass_(classDefaultOfClass),
+          widgetTransformPackage_(widgetTransformPackage) {
         BuildNames();
         BuildObjects();
         SealNames();
@@ -428,14 +430,15 @@ private:
                                   {"ESlateVisibility::ESlateVisibility_MAX", 5}});
 
         if (umg_) {
-            // UMG as the crosshair mover reads it: Vector2D, SlateCore's
-            // WidgetTransform under Widget.RenderTransform, and the functions
-            // it calls with their parameter blocks.
+            // UMG as the crosshair mover reads it: Vector2D, WidgetTransform
+            // under Widget.RenderTransform, and the functions it calls with
+            // their parameter blocks.
             const std::uintptr_t umgPkg = NewObject("/Script/UMG", package, 0);
             const std::uintptr_t slatePkg = NewObject("/Script/SlateCore", package, 0);
             const std::uintptr_t vector2D = Struct("Vector2D", core);
             Reals(vector2D, {"X", "Y"});
-            const std::uintptr_t widgetTransform = Struct("WidgetTransform", slatePkg);
+            const std::uintptr_t widgetTransform =
+                Struct("WidgetTransform", std::string(widgetTransformPackage_) == "/Script/UMG" ? umgPkg : slatePkg);
             p = Property(widgetTransform, 0, "Translation", "StructProperty", 0, 2 * e, vector2D);
             p = Property(widgetTransform, p, "Scale", "StructProperty", 2 * e, 2 * e, vector2D);
             p = Property(widgetTransform, p, "Shear", "StructProperty", 4 * e, 2 * e, vector2D);
@@ -629,6 +632,7 @@ private:
     const int natives_;
     const bool umg_;
     const bool classDefaultOfClass_;
+    const char* const widgetTransformPackage_;
     std::uintptr_t countAt_ = 0;
     std::uintptr_t pastTheEnd_ = 0;
     std::map<std::string, std::uint32_t> nameIds_;
@@ -953,8 +957,9 @@ void TestCrosshairMoverNeedsUmg() {
 // player outside the ones it keeps before it touches the game.
 void TestCrosshairMoverPlayers() {
     std::cout << "  -- crosshair mover players\n";
+    for (const char* package : {"/Script/UMG", "/Script/SlateCore"})
     for (const Generation* g : {&kUE427, &kUE5, &kUE418}) {
-        World w(*g, true, -1, true);
+        World w(*g, true, -1, true, false, package);
         const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
         CHECK(r.found.has_value());
         if (!r.found) continue;
@@ -980,7 +985,7 @@ void TestCrosshairMoverPlayers() {
         } catch (const std::runtime_error& e) {
             why = e.what();
         }
-        if (!why.empty()) std::cout << "     " << g->label << ": " << why << "\n";
+        if (!why.empty()) std::cout << "     " << g->label << ", WidgetTransform in " << package << ": " << why << "\n";
         CHECK(why.empty());
     }
 }
