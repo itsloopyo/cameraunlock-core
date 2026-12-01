@@ -17,6 +17,7 @@ add_executable(cameraunlock_tests
     smoothing_tests.cpp
     unreal_math_tests.cpp
     projection_tests.cpp
+    hud_frame_tests.cpp
     re_math_tests.cpp
     interpolator_tests.cpp
     accela_filter_tests.cpp

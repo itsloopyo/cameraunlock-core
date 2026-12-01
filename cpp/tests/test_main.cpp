@@ -11,6 +11,7 @@ int RunSessionTests();
 int RunSmoothingTests();
 int RunUnrealMathTests();
 int RunProjectionTests();
+int RunHudFrameTests();
 int RunReMathTests();
 int RunInterpolatorTests();
 int RunAccelaFilterTests();
@@ -121,6 +122,7 @@ int main(int argc, char** argv) {
     failures += RunSmoothingTests();
     failures += RunUnrealMathTests();
     failures += RunProjectionTests();
+    failures += RunHudFrameTests();
     failures += RunReMathTests();
     failures += RunInterpolatorTests();
     failures += RunAccelaFilterTests();

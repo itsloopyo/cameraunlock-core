@@ -9,6 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - a point in the drawn picture, in a HUD's own units
+
+`cameraunlock/rendering/hud_frame.h` maps NDC across the drawn picture to back-buffer pixels and on
+to a HUD's units, and back. `DrawnPicture` says where the 3D picture sits in the back buffer
+(`FullPicture`, or `CentredPicture` for a picture held to an aspect between bars), and `HudSpace`
+gives the HUD's design size, the HUD coordinates of its top-left corner, whether its y grows up, and its
+`HudScaleMode`: `Stretch`, `FitHeight`, `FitWidth`, `ShowAll`, `NoBorder` or `SafeArea` (a centred
+box of `safeAspect` with the HUD stretched inside). `NdcToHud` and `HudToNdc` are the two
+directions; `NdcToBackBuffer`, `BackBufferToNdc`, `HudToBackBuffer`, `BackBufferToHud` and
+`HudRectInBackBuffer` are the steps. A size that is not positive and finite throws
+`std::invalid_argument` naming the field. A backend that maps NDC into HUD units with a 16:9 stage
+or a whole-canvas picture puts its crosshair off the shot on a 32:9 screen; this states both facts
+instead of assuming them.
+
 ### Added - x64 code analysis over a PE image
 
 `cameraunlock/memory/x64_analysis.h` (`cameraunlock::memory::x64`, in `cameraunlock_hooks`) reads an

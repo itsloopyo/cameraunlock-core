@@ -160,6 +160,7 @@
 #include "cameraunlock/rendering/aim_quat_projection.h"
 #include "cameraunlock/rendering/crosshair_projection.h"
 #include "cameraunlock/rendering/gui_marker_compensation.h"
+#include "cameraunlock/rendering/hud_frame.h"
 #include "cameraunlock/rendering/overlay_draw_list.h"
 #include "cameraunlock/rendering/weapon_pass_axes.h"
 #include "cameraunlock/rendering/world_reprojection.h"
