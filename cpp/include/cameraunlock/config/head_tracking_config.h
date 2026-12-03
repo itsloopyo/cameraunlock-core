@@ -141,6 +141,12 @@ struct HeadTrackingConfig {
     /// apart reads it. Read only through config::HeadTrackingConfigTable; ApplyValues does not
     /// read it.
     bool cutscene_tracking = false;
+    /// true (the default) draws the vehicle's side mirrors from the eye reflected in each mirror's
+    /// glass, in a mod that can, so they show what is behind as a real mirror would from where the
+    /// head is; false leaves the mirrors as the game draws them. Read when the game starts. Core
+    /// binds it and does not apply it: each mod that can draw the mirrors reads it. Read only
+    /// through config::HeadTrackingConfigTable; ApplyValues does not read it.
+    bool mirrors_enabled = true;
 
     /// Applies parsed key/value pairs. Keys that resolve to no concept are ignored, so a
     /// mod's own game-specific keys can share the file.

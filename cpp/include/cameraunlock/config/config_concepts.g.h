@@ -44,6 +44,7 @@ enum class Concept {
     FrameRateUnlock,
     Fxaa,
     CutsceneTracking,
+    MirrorsEnabled,
 };
 
 /// What a concept's field holds, which fixes its codec: kBool is BoolCodec over bool, kInteger
@@ -446,6 +447,17 @@ struct ConceptTraits<Concept::CutsceneTracking> {
     static constexpr bool kGlobal = true;
 };
 
+template <>
+struct ConceptTraits<Concept::MirrorsEnabled> {
+    static constexpr const char* kSection = "View";
+    static constexpr const char* kKey = "MirrorsEnabled";
+    static constexpr ValueFamily kFamily = ValueFamily::kBool;
+    static constexpr const char* kFileComment[] = {"true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts."};
+    static constexpr const char* kCanonicalDefault = nullptr;
+    static constexpr const char* kDefaultText = "true";
+    static constexpr bool kGlobal = true;
+};
+
 /// One canonical concept, for code that walks them all. kConcepts[static_cast<std::size_t>(id)]
 /// describes id. `file_comment` holds `file_comment_lines` lines; the rest are nullptr.
 /// `default_text` is ConceptTraits<id>::kDefaultText, and `global` ConceptTraits<id>::kGlobal.
@@ -495,6 +507,7 @@ inline constexpr ConceptInfo kConcepts[] = {
     {Concept::FrameRateUnlock, "FrameRateUnlock", "View", "FrameRateUnlock", ValueFamily::kBool, {"true (the default): lifts the game's own frame-rate limit where the mod can, at the game's normal speed.", "Set it false if another mod already unlocks this game's frame rate."}, 2, nullptr, "true", true},
     {Concept::Fxaa, "Fxaa", "View", "Fxaa", ValueFamily::kBool, {"true (the default): smooths the jagged edges of the game's 3D with FXAA where the mod can.", "It softens fine detail a little; set it false if the game already has anti-aliasing on."}, 2, nullptr, "true", true},
     {Concept::CutsceneTracking, "CutsceneTracking", "View", "CutsceneTracking", ValueFamily::kBool, {"true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.", "false holds the view at centre while one plays."}, 2, nullptr, "false", true},
+    {Concept::MirrorsEnabled, "MirrorsEnabled", "View", "MirrorsEnabled", ValueFamily::kBool, {"true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts."}, 2, nullptr, "true", true},
 };
 
 inline constexpr std::size_t kConceptCount = sizeof(kConcepts) / sizeof(kConcepts[0]);

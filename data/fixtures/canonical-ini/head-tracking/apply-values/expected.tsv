@@ -33,5 +33,6 @@ field	GameFov	75.5
 field	FrameRateUnlock	false
 field	Fxaa	false
 field	CutsceneTracking	true
+field	MirrorsEnabled	false
 field	PositionLocalSmoothing	0.25
 field	PositionRemoteSmoothing	0.5

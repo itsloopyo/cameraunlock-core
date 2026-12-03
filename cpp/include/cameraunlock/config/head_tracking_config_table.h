@@ -149,6 +149,9 @@ void BindHeadTrackingConcept(ConfigTable<Config>& table, schema::Concept id) {
         case C::CutsceneTracking:
             BindHeadTrackingMember<C::CutsceneTracking>(table, &H::cutscene_tracking);
             return;
+        case C::MirrorsEnabled:
+            BindHeadTrackingMember<C::MirrorsEnabled>(table, &H::mirrors_enabled);
+            return;
     }
     // Reached by a concept the schema gained after this switch was written.
     throw std::logic_error(std::string("HeadTrackingConfigTable has no binding for ") + HeadTrackingConceptName(id));

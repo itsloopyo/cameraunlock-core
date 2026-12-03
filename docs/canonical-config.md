@@ -280,13 +280,13 @@ them, and a mod cannot put a row there.
 
 ### The canonical concept set
 
-The concepts are the settings every mod spells the same way. 30 of them are global: a game's row
+The concepts are the settings every mod spells the same way. 31 of them are global: a game's row
 for one follows Defaults.ini unless the table marks it `PerGame()` (see
 [Which rows follow it](#which-rows-follow-it)). `CollisionMargin` and `CollisionChannel` are not:
 each holds a number in one engine's own units or channels, so the schema marks them
 `"global": false`, and every game keeps its own value. The schema writes `global`, true or false,
 on every canonical concept, and the generator refuses one without it. This is core's table naming
-all 32 of them at their defaults, which both languages render byte for byte
+all 33 of them at their defaults, which both languages render byte for byte
 (`data/fixtures/canonical-ini/head-tracking/all-concepts.ini`). It is written with `Render`, so
 every row shows its value, `CollisionChannel`, the table's one Engine row, as a comment; the same
 table's fresh render writes `default` on every global row, `CollisionMargin` as its value and the
@@ -402,6 +402,9 @@ Fxaa=true
 ; true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.
 ; false holds the view at centre while one plays.
 CutsceneTracking=false
+; true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.
+; Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts.
+MirrorsEnabled=true
 ```
 
 The ranges come from the schema's `range` field: `UdpPort` 1 to 65535, `DataFreshnessMs` 1 to
@@ -1009,7 +1012,7 @@ file, the README config block and the changelog template.
 
 ### Which rows follow it
 
-30 of the 32 concepts of [the canonical concept set](#the-canonical-concept-set) are global,
+31 of the 33 concepts of [the canonical concept set](#the-canonical-concept-set) are global,
 `CollisionEnabled` and `CollisionReleaseSmoothing` included (owner answers of 2026-09-25,
 collision rows ruling of 2026-09-26). The schema says `global`, true or false, on
 every canonical concept, and `CollisionMargin` and `CollisionChannel` say false: a margin in the
@@ -1242,6 +1245,9 @@ Fxaa=true
 ; true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.
 ; false holds the view at centre while one plays.
 CutsceneTracking=false
+; true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.
+; Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts.
+MirrorsEnabled=true
 ```
 
 `CollisionMargin` and `CollisionChannel` have no line: they are not global, so each game keeps its

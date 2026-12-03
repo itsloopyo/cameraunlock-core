@@ -272,6 +272,15 @@ namespace CameraUnlock.Core.Config
         public bool CutsceneTracking { get; set; }
 
         /// <summary>
+        /// true (the default) draws the vehicle's side mirrors from the eye reflected in each mirror's
+        /// glass, in a mod that can, so they show what is behind as a real mirror would from where the
+        /// head is; false leaves the mirrors as the game draws them. Read when the game starts. Core
+        /// binds it and does not apply it: each mod that can draw the mirrors reads it. Read only
+        /// through <see cref="HeadTrackingConfigTable"/>; <see cref="ApplyValues"/> does not read it.
+        /// </summary>
+        public bool MirrorsEnabled { get; set; } = true;
+
+        /// <summary>
         /// Creates a new config with default values.
         /// </summary>
         public HeadTrackingConfigData()
@@ -365,7 +374,7 @@ namespace CameraUnlock.Core.Config
                     || key == ConfigKeySchema.Keys.Accela || key == ConfigKeySchema.Keys.AccelaPlayers
                     || key == ConfigKeySchema.Keys.FirstPersonKey || key == ConfigKeySchema.Keys.GameFov
                     || key == ConfigKeySchema.Keys.FrameRateUnlock || key == ConfigKeySchema.Keys.Fxaa
-                    || key == ConfigKeySchema.Keys.CutsceneTracking) continue;
+                    || key == ConfigKeySchema.Keys.CutsceneTracking || key == ConfigKeySchema.Keys.MirrorsEnabled) continue;
 
                 string firstSpelling;
                 if (firstSpellingOf.TryGetValue(key, out firstSpelling))

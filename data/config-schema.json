@@ -729,6 +729,18 @@
       "canonical": true,
       "global": true,
       "file_comment": ["true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.", "false holds the view at centre while one plays."]
+    },
+    {
+      "id": "MirrorsEnabled",
+      "section": "View",
+      "key": "MirrorsEnabled",
+      "type": "bool",
+      "default": true,
+      "aliases": [],
+      "doc": "true (the default): in a game whose mod can draw them, the vehicle's side mirrors show what is behind it as a real mirror would from where the player's head is, by drawing the scene again from the eye reflected in each mirror's glass. Each mirror in view costs the game another pass over the scene. false leaves the mirrors as the game draws them, and the mod installs nothing for them. A mod reads it when the game starts. Core binds it and does not apply it: each mod that can draw the mirrors reads it. Only in a mod that binds it; no flat reader reads it.",
+      "canonical": true,
+      "global": true,
+      "file_comment": ["true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts."]
     }
   ],
   "retired": [

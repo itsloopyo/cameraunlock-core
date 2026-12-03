@@ -480,6 +480,7 @@ std::map<std::string, ShippedDefault> ShippedDefaults(const cameraunlock::HeadTr
         {"FrameRateUnlock", ShippedBool(c.frame_rate_unlock)},
         {"Fxaa", ShippedBool(c.fxaa)},
         {"CutsceneTracking", ShippedBool(c.cutscene_tracking)},
+        {"MirrorsEnabled", ShippedBool(c.mirrors_enabled)},
     };
 }
 

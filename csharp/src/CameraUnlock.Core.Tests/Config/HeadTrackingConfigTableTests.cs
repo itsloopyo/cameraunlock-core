@@ -96,7 +96,7 @@ namespace CameraUnlock.Core.Tests.Config
         }
 
         [Fact]
-        public void TheGlobalConceptsAreThe30TheSchemaNames()
+        public void TheGlobalConceptsAreThe31TheSchemaNames()
         {
             string[] global =
             {
@@ -105,7 +105,7 @@ namespace CameraUnlock.Core.Tests.Config
                 "StockSights", "PositionLimitX", "PositionLimitY", "PositionLimitYDown", "PositionLimitZ", "PositionLimitZBack",
                 "CollisionEnabled", "CollisionReleaseSmoothing", "ToggleKey",
                 "CycleTrackingModeKey", "YawModeKey", "TrueFreeLookKey", "FirstPersonKey", "LightMultiplier", "GameFov",
-                "FrameRateUnlock", "Fxaa", "CutsceneTracking",
+                "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled",
             };
             Assert.Equal(global, ConfigConcepts.All.Where(c => c.Global).Select(c => c.Id));
             Assert.Equal(new[] { "CollisionMargin", "CollisionChannel" }, ConfigConcepts.All.Where(c => !c.Global).Select(c => c.Id));
@@ -334,6 +334,44 @@ namespace CameraUnlock.Core.Tests.Config
             var log = new List<string>();
             flat.ApplyValues(new Dictionary<string, string> { { "CutsceneTracking", "true" } }, log.Add);
             Assert.False(flat.CutsceneTracking);
+            Assert.Empty(log);
+        }
+
+        // MirrorsEnabled reads as a bool, true by default, and refuses a word that is not one for
+        // its default. The C++ twin is TestMirrorsEnabled in head_tracking_config_table_tests.cpp.
+        [Fact]
+        public void MirrorsEnabledReadsABoolAndDefaultsToDrawnFromTheHead()
+        {
+            Assert.True(ConfigConcepts.MirrorsEnabled.Global);
+            Assert.Equal(ConceptValueFamily.Bool, ConfigConcepts.MirrorsEnabled.Family);
+            ConfigTable<HeadTrackingConfigData> table = HeadTrackingConfigTable.Create(
+                ConfigConcepts.CutsceneTracking, ConfigConcepts.MirrorsEnabled);
+            Assert.True(HeadTrackingConfigTableFixtures.Defaults(table).MirrorsEnabled);
+
+            string fresh = Encoding.ASCII.GetString(table.RenderFresh(new RenderHeader("G")));
+            int view = fresh.IndexOf("\r\n[View]\r\n", StringComparison.Ordinal);
+            int cutscene = fresh.IndexOf("\r\nCutsceneTracking=default\r\n", StringComparison.Ordinal);
+            int key = fresh.IndexOf(
+                "\r\n; true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them."
+                + "\r\n; Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them."
+                + " Read when the game starts.\r\nMirrorsEnabled=default\r\n",
+                StringComparison.Ordinal);
+            Assert.True(view >= 0 && cutscene > view && key > cutscene, fresh);
+
+            var config = new HeadTrackingConfigData();
+            ApplyReport report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nMirrorsEnabled=false\r\n")), config);
+            Assert.False(config.MirrorsEnabled);
+            Assert.Empty(report.Diagnostics);
+
+            config = new HeadTrackingConfigData { MirrorsEnabled = false };
+            report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nMirrorsEnabled=maybe\r\n")), config);
+            Assert.True(config.MirrorsEnabled);
+            Assert.Single(report.Diagnostics);
+
+            var flat = new HeadTrackingConfigData();
+            var log = new List<string>();
+            flat.ApplyValues(new Dictionary<string, string> { { "MirrorsEnabled", "false" } }, log.Add);
+            Assert.True(flat.MirrorsEnabled);
             Assert.Empty(log);
         }
 

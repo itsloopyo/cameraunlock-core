@@ -228,6 +228,9 @@ namespace CameraUnlock.Core.Config
                 case nameof(ConfigConcepts.CutsceneTracking):
                     table.Concept(ConfigConcepts.CutsceneTracking, c => c.CutsceneTracking, (c, v) => c.CutsceneTracking = v);
                     return;
+                case nameof(ConfigConcepts.MirrorsEnabled):
+                    table.Concept(ConfigConcepts.MirrorsEnabled, c => c.MirrorsEnabled, (c, v) => c.MirrorsEnabled = v);
+                    return;
             }
             // Reached by a concept the schema gained after this switch was written.
             throw new InvalidOperationException("HeadTrackingConfigTable has no binding for " + concept.Id);

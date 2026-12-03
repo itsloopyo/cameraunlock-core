@@ -102,6 +102,7 @@ namespace CameraUnlock.Core.Tests.Config
                 { "FrameRateUnlock", config.FrameRateUnlock },
                 { "Fxaa", config.Fxaa },
                 { "CutsceneTracking", config.CutsceneTracking },
+                { "MirrorsEnabled", config.MirrorsEnabled },
             };
         }
 

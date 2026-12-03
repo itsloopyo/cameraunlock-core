@@ -145,6 +145,7 @@ std::vector<FieldRead> Fields() {
         {"FrameRateUnlock", [b](const H& c) { return b(c.frame_rate_unlock); }},
         {"Fxaa", [b](const H& c) { return b(c.fxaa); }},
         {"CutsceneTracking", [b](const H& c) { return b(c.cutscene_tracking); }},
+        {"MirrorsEnabled", [b](const H& c) { return b(c.mirrors_enabled); }},
         {"PositionLocalSmoothing", [f](const H& c) { return f(c.position.local_smoothing); }},
         {"PositionRemoteSmoothing", [f](const H& c) { return f(c.position.remote_smoothing); }},
     };
@@ -334,20 +335,20 @@ void TestHotkeyDefaults() {
     Check(!flat.collision_enabled, "and the flat reader's collision_enabled to false");
 }
 
-// The C# twin is HeadTrackingConfigTableTests.TheGlobalConceptsAreThe30TheSchemaNames.
+// The C# twin is HeadTrackingConfigTableTests.TheGlobalConceptsAreThe31TheSchemaNames.
 void TestGlobalConcepts() {
-    std::cout << "\n[the global concepts are the 30 the schema names]\n";
+    std::cout << "\n[the global concepts are the 31 the schema names]\n";
     const std::vector<std::string> expected{
         "UdpPort", "EnableOnStartup", "LocalSmoothing", "RemoteSmoothing", "Accela", "AccelaPlayers", "WorldSpaceYaw",
         "RotationEnabled", "DataFreshnessMs", "PositionEnabled", "TrueFreeLook", "FreeLookMarker",
         "StockSights", "PositionLimitX", "PositionLimitY", "PositionLimitYDown", "PositionLimitZ", "PositionLimitZBack",
         "CollisionEnabled", "CollisionReleaseSmoothing", "ToggleKey",
         "CycleTrackingModeKey", "YawModeKey", "TrueFreeLookKey", "FirstPersonKey", "LightMultiplier", "GameFov",
-        "FrameRateUnlock", "Fxaa", "CutsceneTracking"};
+        "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled"};
     std::vector<std::string> global;
     std::vector<std::string> not_global;
     for (const schema::ConceptInfo& info : schema::kConcepts) (info.global ? global : not_global).push_back(info.name);
-    Check(global == expected, "the global concepts are the 30 listed, in schema order");
+    Check(global == expected, "the global concepts are the 31 listed, in schema order");
     Check(not_global == std::vector<std::string>{"CollisionMargin", "CollisionChannel"},
           "CollisionMargin and CollisionChannel are the concepts that are not global");
 }
@@ -593,6 +594,42 @@ void TestCutsceneTracking() {
     Check(!flat.cutscene_tracking && log.empty(), "the flat reader does not read CutsceneTracking, and says nothing");
 }
 
+// MirrorsEnabled reads as a bool, true by default, and refuses a word that is not one for its
+// default. The C# twin is HeadTrackingConfigTableTests.MirrorsEnabledReadsABoolAndDefaultsToDrawnFromTheHead.
+void TestMirrorsEnabled() {
+    std::cout << "\n[MirrorsEnabled reads and defaults in a mod that names it]\n";
+    static_assert(schema::ConceptTraits<Concept::MirrorsEnabled>::kGlobal &&
+                  schema::ConceptTraits<Concept::MirrorsEnabled>::kFamily == schema::ValueFamily::kBool);
+    const ConfigTable<HeadTrackingConfig> table = HeadTrackingConfigTable({Concept::CutsceneTracking, Concept::MirrorsEnabled});
+    Check(table.defaults().mirrors_enabled, "the table starts it at true, the mirrors drawn from the head");
+
+    const std::string fresh = RenderCanonicalFresh(table, kHeader);
+    const std::size_t view = fresh.find("\r\n[View]\r\n");
+    const std::size_t cutscene = fresh.find("\r\nCutsceneTracking=default\r\n");
+    const std::size_t key = fresh.find(
+        "\r\n; true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them."
+        "\r\n; Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them."
+        " Read when the game starts.\r\nMirrorsEnabled=default\r\n");
+    Check(view != std::string::npos && cutscene != std::string::npos && key != std::string::npos && view < cutscene &&
+              cutscene < key,
+          "the fresh file writes MirrorsEnabled=default with its comment under [View], after CutsceneTracking");
+
+    HeadTrackingConfig config;
+    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nMirrorsEnabled=false\r\n"), table, config);
+    Check(!config.mirrors_enabled && report.diagnostics.empty(), "MirrorsEnabled=false reads as false with nothing said");
+
+    config = HeadTrackingConfig{};
+    config.mirrors_enabled = false;
+    report = ApplyCanonical(ParseCanonicalIni("[View]\r\nMirrorsEnabled=maybe\r\n"), table, config);
+    Check(config.mirrors_enabled && report.diagnostics.size() == 1,
+          "MirrorsEnabled=maybe is refused with a diagnostic and the row takes its default, true");
+
+    HeadTrackingConfig flat;
+    std::vector<std::string> log;
+    flat.ApplyValues({{"MirrorsEnabled", "false"}}, [&log](const std::string& line) { log.push_back(line); });
+    Check(flat.mirrors_enabled && log.empty(), "the flat reader does not read MirrorsEnabled, and says nothing");
+}
+
 void TestArguments() {
     std::cout << "\n[arguments]\n";
     Check(Contains(Thrown([] { HeadTrackingConfigTable({}); }), "needs the concepts"), "an empty list throws");
@@ -662,6 +699,7 @@ int RunHeadTrackingConfigTableTests() {
         TestFrameRateUnlock();
         TestFxaa();
         TestCutsceneTracking();
+        TestMirrorsEnabled();
         TestArguments();
         TestOnlyNamedConcepts();
         TestDerivedConfig();

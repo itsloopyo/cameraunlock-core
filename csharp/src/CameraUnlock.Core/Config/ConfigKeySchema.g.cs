@@ -71,6 +71,7 @@ namespace CameraUnlock.Core.Config
             public const string FrameRateUnlock = "framerateunlock";
             public const string Fxaa = "fxaa";
             public const string CutsceneTracking = "cutscenetracking";
+            public const string MirrorsEnabled = "mirrorsenabled";
 
             public const string LightFollowsHead = "lightfollowshead";
             public const string Smoothing = "smoothing";
@@ -175,6 +176,7 @@ namespace CameraUnlock.Core.Config
             { "maxydown", "positionlimitydown" },
             { "maxz", "positionlimitz" },
             { "maxzback", "positionlimitzback" },
+            { "mirrorsenabled", "mirrorsenabled" },
             { "modecycle", "cycletrackingmodekey" },
             { "modekey", "cycletrackingmodekey" },
             { "movecrosshair", "showreticle" },

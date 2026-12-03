@@ -63,6 +63,7 @@ inline constexpr const char* kGameFov = "gamefov";
 inline constexpr const char* kFrameRateUnlock = "framerateunlock";
 inline constexpr const char* kFxaa = "fxaa";
 inline constexpr const char* kCutsceneTracking = "cutscenetracking";
+inline constexpr const char* kMirrorsEnabled = "mirrorsenabled";
 
 inline constexpr const char* kLightFollowsHead = "lightfollowshead";
 inline constexpr const char* kSmoothing = "smoothing";
@@ -176,6 +177,7 @@ inline constexpr ConfigKeyAlias kConfigKeyAliases[] = {
     { "maxydown", "positionlimitydown", false },
     { "maxz", "positionlimitz", false },
     { "maxzback", "positionlimitzback", false },
+    { "mirrorsenabled", "mirrorsenabled", false },
     { "modecycle", "cycletrackingmodekey", false },
     { "modekey", "cycletrackingmodekey", false },
     { "movecrosshair", "showreticle", false },
@@ -367,6 +369,7 @@ inline constexpr ConfigConceptDefault kConfigConceptDefaults[] = {
     { "FrameRateUnlock", config_keys::kFrameRateUnlock, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
     { "Fxaa", config_keys::kFxaa, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
     { "CutsceneTracking", config_keys::kCutsceneTracking, ConfigValueType::kBool, 0, 0.0f, false, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
+    { "MirrorsEnabled", config_keys::kMirrorsEnabled, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
 };
 
 inline constexpr size_t kConfigConceptDefaultCount =

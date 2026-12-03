@@ -206,6 +206,12 @@ namespace CameraUnlock.Core.Config
             new BoolCodec(), new[] { "true: head tracking stays on in the game's cutscenes, where the mod can tell them apart.", "false holds the view at centre while one plays." }, null, "false",
             true);
 
+        /// <summary>[View] MirrorsEnabled.</summary>
+        public static readonly ConceptDescriptor<bool> MirrorsEnabled = new ConceptDescriptor<bool>(
+            "MirrorsEnabled", "View", "MirrorsEnabled", ConceptValueFamily.Bool,
+            new BoolCodec(), new[] { "true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts." }, null, "true",
+            true);
+
         /// <summary>In the schema's concepts order, which is the order a section's concept rows are written in.</summary>
         internal static readonly ConceptDescriptor[] All =
         {
@@ -241,6 +247,7 @@ namespace CameraUnlock.Core.Config
             FrameRateUnlock,
             Fxaa,
             CutsceneTracking,
+            MirrorsEnabled,
         };
 
         /// <summary>The schema's sections, in the order a canonical file writes them.</summary>

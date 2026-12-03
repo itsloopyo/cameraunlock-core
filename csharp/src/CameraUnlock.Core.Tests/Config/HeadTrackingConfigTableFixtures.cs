@@ -259,6 +259,7 @@ namespace CameraUnlock.Core.Tests.Config
                 new FieldRead("FrameRateUnlock", c => b.Render(c.FrameRateUnlock)),
                 new FieldRead("Fxaa", c => b.Render(c.Fxaa)),
                 new FieldRead("CutsceneTracking", c => b.Render(c.CutsceneTracking)),
+                new FieldRead("MirrorsEnabled", c => b.Render(c.MirrorsEnabled)),
                 new FieldRead("PositionLocalSmoothing", c => f.Render(c.Position.LocalSmoothing)),
                 new FieldRead("PositionRemoteSmoothing", c => f.Render(c.Position.RemoteSmoothing)),
             };

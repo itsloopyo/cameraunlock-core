@@ -9,6 +9,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - `[View] MirrorsEnabled`, whether a mod draws the vehicle's side mirrors from where the head is
+
+`MirrorsEnabled` is a canonical concept: a bool, `default` true, global, under `[View]` after
+`CutsceneTracking`. true: in a game whose mod can draw them, the vehicle's side mirrors show what is
+behind it as a real mirror would from where the player's head is, by drawing the scene again from
+the eye reflected in each mirror's glass; each mirror in view costs the game another pass over the
+scene. false leaves the mirrors as the game draws them and the mod installs nothing for them. A mod
+reads it when the game starts. No aliases.
+
+- Fields `HeadTrackingConfigData.MirrorsEnabled` and `HeadTrackingConfig::mirrors_enabled`
+  (the C++ member after every existing one), both true by default, bound by both
+  `HeadTrackingConfigTable`s. Core binds the row and does not apply it: each mod that can draw the
+  mirrors reads it.
+- No flat reader reads it; the C# `ApplyValues` skips it before its duplicate-spelling warning.
+- `schema::Concept::MirrorsEnabled` is the last value, so no existing value is renumbered.
+- 31 concepts are global, where 30 were.
+- The `head-tracking/` and `global/Defaults.ini` fixtures and docs/canonical-config.md carry it.
+- The C interface is unchanged.
+
+Consuming repos: a new Defaults.ini holds `MirrorsEnabled=true` under `[View]`. One already on a
+player's disk has no such line, which reads as true. A game's `CameraUnlock.ini` changes only in a
+mod whose table names the concept.
+
 ### Added - a point in the drawn picture, in a HUD's own units
 
 `cameraunlock/rendering/hud_frame.h` maps NDC across the drawn picture to back-buffer pixels and on
