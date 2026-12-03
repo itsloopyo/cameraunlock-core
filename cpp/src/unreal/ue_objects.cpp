@@ -180,6 +180,30 @@ std::uintptr_t ObjectAt(const Memory& mem, const ObjectArray& array, std::int32_
     return PlausiblePtr(obj) ? obj : 0;
 }
 
+void ObjectsAt(const Memory& mem, const ObjectArray& array, std::int32_t from, std::int32_t to, std::uintptr_t* out) {
+    thread_local std::vector<std::uint8_t> run;
+    for (std::int32_t i = from; i < to;) {
+        const bool chunks = array.inlineChunks || array.chunked;
+        const std::int32_t inChunk =
+            chunks ? static_cast<std::int32_t>(array.chunkElements - static_cast<std::size_t>(i) % array.chunkElements) : to - i;
+        const std::int32_t n = inChunk < to - i ? inChunk : to - i;
+        const std::uintptr_t first = ItemAt(mem, array, i);
+        run.resize(static_cast<std::size_t>(n) * array.itemSize);
+        if (first && mem.Read(first, run.data(), run.size())) {
+            for (std::int32_t k = 0; k < n; ++k) {
+                std::uintptr_t obj = 0;
+                std::memcpy(&obj, run.data() + static_cast<std::size_t>(k) * array.itemSize + array.itemObject, sizeof obj);
+                out[i - from + k] = PlausiblePtr(obj) ? obj : 0;
+            }
+        } else {
+            // A run that does not read whole (its chunk is missing, or ends
+            // unreadable) is read a slot at a time, as ObjectAt would.
+            for (std::int32_t k = 0; k < n; ++k) out[i - from + k] = ObjectAt(mem, array, i + k);
+        }
+        i += n;
+    }
+}
+
 std::string Objects::PathName(std::uintptr_t obj) const {
     std::vector<std::uintptr_t> chain;
     for (std::uintptr_t o = obj; o && chain.size() < kMaxOuters; o = Outer(o)) chain.push_back(o);

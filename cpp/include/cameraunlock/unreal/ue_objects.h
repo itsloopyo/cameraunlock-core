@@ -56,6 +56,12 @@ std::uintptr_t ItemAt(const memory::Memory& mem, const ObjectArray& array, std::
 // The object in slot `index`, or 0 for a free slot or a read that fails.
 std::uintptr_t ObjectAt(const memory::Memory& mem, const ObjectArray& array, std::int32_t index);
 
+// The objects in slots [from, to) into out[0] to out[to - from - 1], as
+// ObjectAt gives them, reading a chunk's run of items in one read rather than
+// two pointers a slot.
+void ObjectsAt(const memory::Memory& mem, const ObjectArray& array, std::int32_t from, std::int32_t to,
+               std::uintptr_t* out);
+
 // Names and the class/outer chain of one object.
 struct Objects {
     const memory::Memory* mem = nullptr;

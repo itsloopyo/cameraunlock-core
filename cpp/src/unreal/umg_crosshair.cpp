@@ -199,36 +199,39 @@ void UmgCrosshairMover::CheckPlayer(int player) {
 int UmgCrosshairMover::PlayerOf(const Widget& w) const { return split_ ? split::OwningPlayer(w.owner, onScreen_) : 0; }
 
 void UmgCrosshairMover::Sweep() {
-    if (next_ == 0 && GetTickCount64() - passEndedAt_ < kSweepAgainMs) return;
     const Objects& o = objects_;
-    const std::int32_t count = ObjectCount(*o.mem, o.array);
     const bool held = !reticle_.holder.empty();
-    const std::int32_t end = next_ + kSweepSlice < count ? next_ + kSweepSlice : count;
-    for (std::int32_t i = next_; i < end; ++i) {
-        const std::uintptr_t obj = ObjectAt(*o.mem, o.array, i);
-        if (!obj) continue;
-        const std::uintptr_t cls = o.Class(obj);
-        if (!cls || !ClassMatches(cls)) continue;
-        if (Template(o, obj)) continue;
-        if (!Named(obj)) continue;
-        if (!reticle_.within.empty() && !Within(obj)) continue;
-        const std::uintptr_t widget = held ? Held(obj, cls) : obj;
-        if (!widget) continue;
-        const std::int32_t index = o.mem->Or0<std::int32_t>(widget + kUObjectIndex);
-        if (!Live(o, widget, index)) continue;
-        // Every instance of a widget blueprint has the same class and object
-        // name, so the path and flags are what tell the one on screen from a
-        // torn-down HUD's copy when a crosshair does not follow the aim.
-        if (bound_ < kNamedWidgets &&
-            std::none_of(widgets_.begin(), widgets_.end(), [&](const Widget& k) { return k.object == widget; })) {
-            ++bound_;
-            log::Line("reticle: moving %s (flags 0x%x)", o.PathName(widget).c_str(),
-                      o.Flags(widget));
+    const bool ended = pace_.Step(ObjectCount(*o.mem, o.array), SweepNowUs, [&](std::int32_t from, std::int32_t to) {
+        std::array<std::uintptr_t, kSweepBlock> block;
+        ObjectsAt(*o.mem, o.array, from, to, block.data());
+        for (std::int32_t i = from; i < to; ++i) {
+            const std::uintptr_t obj = block[static_cast<std::size_t>(i - from)];
+            if (!obj) continue;
+            const std::uintptr_t cls = o.Class(obj);
+            if (!cls || !ClassMatches(cls)) continue;
+            if (Template(o, obj)) continue;
+            if (!Named(obj)) continue;
+            if (!reticle_.within.empty() && !Within(obj)) continue;
+            const std::uintptr_t widget = held ? Held(obj, cls) : obj;
+            if (!widget) continue;
+            const std::int32_t index = o.mem->Or0<std::int32_t>(widget + kUObjectIndex);
+            if (!Live(o, widget, index)) continue;
+            // Every instance of a widget blueprint has the same class and object
+            // name, so the path and flags are what tell the one on screen from a
+            // torn-down HUD's copy when a crosshair does not follow the aim.
+            if (bound_ < kNamedWidgets &&
+                std::none_of(widgets_.begin(), widgets_.end(), [&](const Widget& k) { return k.object == widget; })) {
+                ++bound_;
+                log::Line("reticle: moving %s (flags 0x%x)", o.PathName(widget).c_str(), o.Flags(widget));
+            }
+            sweeping_.push_back(Widget{widget, index});
+            // A new one is moved from now, not from the end of the pass.
+            if (std::none_of(widgets_.begin(), widgets_.end(),
+                             [&](const Widget& k) { return k.object == widget && k.index == index; }))
+                widgets_.push_back(Widget{widget, index});
         }
-        sweeping_.push_back(Widget{widget, index});
-    }
-    next_ = end;
-    if (next_ >= count) EndPass();
+    });
+    if (ended) EndPass();
 }
 
 void UmgCrosshairMover::EndPass() {
@@ -249,8 +252,6 @@ void UmgCrosshairMover::EndPass() {
     for (Widget& w : sweeping_) w.ownerRead = false;
     widgets_.swap(sweeping_);
     sweeping_.clear();
-    next_ = 0;
-    passEndedAt_ = GetTickCount64();
     if (widgets_.size() != reported_) {
         reported_ = widgets_.size();
         log::Line("reticle: %zu crosshair widget%s live", reported_, reported_ == 1 ? "" : "s");
@@ -448,7 +449,10 @@ void UmgCrosshairMover::Update(int player, std::uintptr_t controller, const FVec
         }
     }
     for (Widget& w : widgets_) {
-        if (!Live(objects_, w.object, w.index)) continue;
+        if (!Live(objects_, w.object, w.index)) {
+            pace_.Soon();
+            continue;
+        }
         if (split_) ReadOwner(w);
         if (PlayerOf(w) != player) continue;
         Measure(controller, w);

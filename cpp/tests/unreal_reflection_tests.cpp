@@ -22,6 +22,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1039,6 +1040,180 @@ void TestObjectAt() {
     // An ObjObjects member that does not read.
     const ObjectArray nowhere{true, 0x1000, kItem, 0, 0x14};
     CHECK(ObjectAt(a, nowhere, 0) == 0);
+
+    // ObjectsAt gives what ObjectAt does slot by slot: across a chunk's end,
+    // into a chunk the table does not have, and from a slot inside a chunk.
+    const auto same = [&](const ObjectArray& array, std::int32_t from, std::int32_t to) {
+        std::vector<std::uintptr_t> got(static_cast<std::size_t>(to - from), 1);
+        ObjectsAt(a, array, from, to, got.data());
+        for (std::int32_t i = from; i < to; ++i)
+            if (got[static_cast<std::size_t>(i - from)] != ObjectAt(a, array, i)) return false;
+        return true;
+    };
+    CHECK(same(fixed, 0, 8));
+    CHECK(same(packed, 1, 3));
+    CHECK(same(chunked, 0, 12));
+    CHECK(same(chunked, 3, 7));
+    CHECK(same(inlined, 0, 8));
+    CHECK(same(inlined, 5, 6));
+    CHECK(same(nowhere, 0, 4));
+    std::uintptr_t got[2] = {1, 1};
+    ObjectsAt(a, chunked, 4, 6, got);
+    CHECK(got[0] == 0 && got[1] == five);
+    // A chunk whose run of items ends past readable memory: the slots that
+    // read still give their objects.
+    const std::uintptr_t end = Arena::kBase + Arena::kCode + Arena::kData + Arena::kConst + Arena::kHeap;
+    const std::uintptr_t tail = end - kItem * 2, tailTable = a.Heap(16), tailMember = a.Data(16);
+    a.Put(tailMember, tailTable);
+    a.Put(tailTable, tail);
+    a.Put(tail + kItem, one);
+    ObjectArray cut{true, tailMember, kItem, 0, 0x14};
+    cut.chunkElements = 4;
+    CHECK(same(cut, 0, 4));
+    std::uintptr_t cutGot[4] = {1, 1, 1, 1};
+    ObjectsAt(a, cut, 0, 4, cutGot);
+    CHECK(cutGot[0] == 0 && cutGot[1] == one && cutGot[2] == 0 && cutGot[3] == 0);
+}
+
+// SweepPace against a clock the test moves: each block read costs `perBlock`
+// microseconds, and `blocks` records what each read asked for.
+struct PaceRig {
+    SweepPace pace;
+    std::int64_t now = 5000000;
+    std::int64_t perBlock = 0;
+    std::vector<std::pair<std::int32_t, std::int32_t>> blocks;
+
+    bool Step(std::int32_t count) {
+        return pace.Step(count, [&] { return now; }, [&](std::int32_t from, std::int32_t to) {
+            blocks.emplace_back(from, to);
+            now += perBlock;
+        });
+    }
+    std::int32_t Read() const {
+        std::int32_t n = 0;
+        for (const auto& [from, to] : blocks) n += to - from;
+        return n;
+    }
+};
+
+void TestSweepPaceBudget() {
+    // 100 us a block: the third block takes the frame past kSweepBudgetUs
+    // (250 us), so a frame reads three blocks and then stops.
+    PaceRig r;
+    r.perBlock = 100;
+    const std::int32_t count = kSweepBlock * 10;
+    CHECK(!r.Step(count));
+    CHECK(r.blocks.size() == 3);
+    CHECK(r.Read() == 3 * kSweepBlock);
+    // The next frame carries on where this one stopped, and the pass reads
+    // every slot once, in order, with no gap or overlap.
+    int frames = 1;
+    bool ended = false;
+    while (!ended && frames < 100) {
+        r.now += 16000;
+        ended = r.Step(count);
+        ++frames;
+    }
+    CHECK(ended);
+    CHECK(frames == 4);
+    CHECK(r.Read() == count);
+    bool contiguous = r.blocks.front().first == 0 && r.blocks.back().second == count;
+    for (std::size_t i = 1; i < r.blocks.size(); ++i) contiguous = contiguous && r.blocks[i].first == r.blocks[i - 1].second;
+    CHECK(contiguous);
+    // However slow a read, a frame reads at least one block, so a pass ends.
+    PaceRig slow;
+    slow.perBlock = 10000;
+    CHECK(!slow.Step(kSweepBlock * 2));
+    CHECK(slow.blocks.size() == 1);
+    slow.now += 16000;
+    CHECK(slow.Step(kSweepBlock * 2));
+    CHECK(slow.Read() == kSweepBlock * 2);
+}
+
+void TestSweepPaceAgain() {
+    // A pass that fits one frame ends there; the next begins kSweepAgainUs
+    // after it ended, from slot 0.
+    PaceRig r;
+    r.perBlock = 1;
+    CHECK(r.Step(100));
+    CHECK(r.Read() == 100);
+    r.blocks.clear();
+    r.now += kSweepAgainUs - 1000;
+    CHECK(!r.Step(100));
+    CHECK(r.blocks.empty());
+    r.now += 1000;
+    CHECK(r.Step(100));
+    CHECK(!r.blocks.empty() && r.blocks.front().first == 0 && r.Read() == 100);
+    // Soon between passes: the next call begins one without the wait.
+    r.blocks.clear();
+    r.now += 16000;
+    CHECK(!r.Step(100));
+    CHECK(r.blocks.empty());
+    r.pace.Soon();
+    r.now += 16000;
+    CHECK(r.Step(100));
+    CHECK(r.Read() == 100);
+    // Soon during a pass: the one after it begins the next frame.
+    PaceRig mid;
+    mid.perBlock = 100;
+    const std::int32_t count = kSweepBlock * 4;
+    CHECK(!mid.Step(count));
+    mid.pace.Soon();
+    mid.now += 16000;
+    CHECK(mid.Step(count));
+    mid.blocks.clear();
+    mid.now += 16000;
+    CHECK(!mid.Step(count));
+    CHECK(!mid.blocks.empty() && mid.blocks.front().first == 0);
+    // Soon is used up by the pass it began.
+    mid.now += 16000;
+    CHECK(mid.Step(count));
+    mid.blocks.clear();
+    mid.now += 16000;
+    CHECK(!mid.Step(count));
+    CHECK(mid.blocks.empty());
+}
+
+void TestSweepPaceOneStepAFrame() {
+    // A second call within kSweepFrameUs (another split screen player's
+    // update in the same frame) reads nothing, so the frame pays once.
+    PaceRig r;
+    r.perBlock = 100;
+    const std::int32_t count = kSweepBlock * 20;
+    CHECK(!r.Step(count));
+    const std::size_t once = r.blocks.size();
+    r.now += 500;
+    CHECK(!r.Step(count));
+    CHECK(r.blocks.size() == once);
+    r.now += kSweepFrameUs;
+    CHECK(!r.Step(count));
+    CHECK(r.blocks.size() == 2 * once);
+    // Nor does a pass Soon asks for begin in the frame the last one ended.
+    PaceRig end;
+    end.perBlock = 1;
+    end.pace.Soon();
+    CHECK(end.Step(100));
+    end.blocks.clear();
+    end.pace.Soon();
+    end.now += 500;
+    CHECK(!end.Step(100));
+    CHECK(end.blocks.empty());
+}
+
+void TestSweepPaceGrowingArray() {
+    // Objects made during a pass are read by it: the count is taken each frame.
+    PaceRig r;
+    r.perBlock = 100;
+    CHECK(!r.Step(kSweepBlock * 4));
+    r.now += 16000;
+    CHECK(!r.Step(kSweepBlock * 7));
+    r.now += 16000;
+    CHECK(r.Step(kSweepBlock * 7));
+    CHECK(r.Read() == kSweepBlock * 7);
+    // An empty array ends a pass at once without a read.
+    PaceRig empty;
+    CHECK(empty.Step(0));
+    CHECK(empty.blocks.empty());
 }
 
 }  // namespace
@@ -1061,6 +1236,10 @@ int RunUnrealReflectionTests() {
     TestCrosshairMoverPlayers();
     TestTornObjectCount();
     TestObjectAt();
+    TestSweepPaceBudget();
+    TestSweepPaceAgain();
+    TestSweepPaceOneStepAFrame();
+    TestSweepPaceGrowingArray();
     std::cout << (g_failures ? "  [FAIL] " : "  [PASS] ") << "Unreal reflection, " << g_failures << " failed\n";
     return g_failures;
 }

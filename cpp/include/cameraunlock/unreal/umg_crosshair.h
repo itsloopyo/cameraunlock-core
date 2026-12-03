@@ -7,10 +7,12 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <cameraunlock/unreal/ue_call.h>
 #include <cameraunlock/unreal/ue_math.h>
+#include <cameraunlock/unreal/ue_object_sweep.h>
 #include <cameraunlock/unreal/ue_reflection.h>
 #include <cameraunlock/unreal/ue_screen.h>
 
@@ -159,8 +161,7 @@ private:
 
     std::vector<Widget> widgets_;
     std::vector<Widget> sweeping_;
-    std::int32_t next_ = 0;  // the slot the sweep in progress reads next
-    std::uint64_t passEndedAt_ = 0;
+    SweepPace pace_;
     std::size_t reported_ = static_cast<std::size_t>(-1);
     // Each player's controller while that player draws views, 0 once it has
     // drawn none for kSplitWithinMs, and when each last drew one, from See.
@@ -172,7 +173,7 @@ private:
     // Where each player's aim lands, in viewport pixels off where the drawn view's axis lands.
     std::array<std::array<double, 2>, kMaxPlayers> last_{};
     bool saidOffCentre_ = false;
-    std::map<std::uintptr_t, bool> classMatches_;
+    std::unordered_map<std::uintptr_t, bool> classMatches_;
     std::map<std::uintptr_t, std::optional<std::int32_t>> propertyOffsets_;
     std::uintptr_t widgetClass_ = 0;
     // Game thread: the classes the holder's property held that are no widget's, each said once.
