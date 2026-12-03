@@ -305,13 +305,13 @@ config.forced_vfunc_index = 2;  // the default, -1, means find it automatically
 
 The index applies only to the first candidate name. Probing still runs, so the
 camera instance is captured as usual, and the pinned function is only used once
-it is actually being called about once a frame. That wait has no time limit,
-because a long loading screen must not hand the choice back to the guesswork,
-and it logs a line about every five seconds. An index the class does not have is
+it is actually being called about once a frame. That wait has no time limit, so
+a long loading screen cannot send the choice back to automatic discovery, and it
+logs a line about every five seconds. An index the class does not have is
 logged as an error once and then ignored, and automatic discovery carries on.
 
-The choice is made by `SelectProbeSlot` in `discovery/probe_selection.h`, which
-has no hooks or live process behind it and so is unit tested. It is part of the
+The choice is made by `SelectProbeSlot` in `discovery/probe_selection.h`. It
+needs no hooks or live process, so it has unit tests. It is part of the
 base `cameraunlock` library, not the optional discovery module.
 
 ## Other languages

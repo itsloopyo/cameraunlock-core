@@ -2,63 +2,64 @@
 
 Status: draft, not implemented. Revised after adversarial review.
 
-Defines how a Headcam tracker app tells a cameraunlock receiver "this stream is
+This is how a Headcam tracker app tells a cameraunlock receiver "this stream is
 mine, and here is my recenter state" without changing the size of an OpenTrack
 datagram.
 
-Supersedes the 54-byte HCAM trailer. The trailer stays supported until the mod
+It replaces the 54-byte HCAM trailer. The trailer stays supported until the mod
 fleet has re-synced (see Migration).
 
 
-> **Superseded in part.** This document was written when the mod captured a
-> centre on tracker connection. That capture is now opt-in and off by default
-> (`AutoRecenterOnConnect`), so the races argued about below do not arise in a
-> default build, and every source line number cited is pre-change. The reasoning
-> is kept because it still applies to a mod that opts back in, and because
-> clearing-on-identification remains the cheaper rule than enumerating every
-> site.
+> **Superseded in part.** This was written when the mod captured a centre on
+> tracker connection. That capture is now opt-in and off by default
+> (`AutoRecenterOnConnect`), so the races discussed below do not happen in a
+> default build, and every source line number cited is from before that change.
+> The reasoning is kept because it still applies to a mod that opts back in, and
+> because clearing on identification is still cheaper than listing every site
+> that centres.
 
 ## Problem
 
 The trailer only works when the receiver is already running at the moment the
-player presses CENTER. A mod that starts afterwards never sees a trailer,
-because steady-state packets have to stay 48 bytes, so it falls back to centring
-on whatever pose happens to be in flight: the player mid-launch, halfway out of
-their chair, looking at their phone.
+player presses CENTER. Steady-state packets have to stay 48 bytes, so a mod that
+starts later never sees a trailer. It falls back to centring on whatever pose is
+in flight at the time: the player mid-launch, halfway out of their chair, or
+looking at their phone.
 
-That is the whole motivation. Two claims that used to appear here have been
-demoted because they do not survive checking:
+That is the whole reason for this design. Two claims that used to be made here
+do not hold up, so they are no longer reasons:
 
-- The repo has long held that oversized datagrams are discarded by plain
-  opentrack with WSAEMSGSIZE, costing ~500 ms per CENTER press. Qt's Windows
-  socket engine explicitly swallows WSAEMSGSIZE and returns a truncated read, so
-  opentrack most likely reads the first 48 bytes and carries on. **This needs an
-  empirical test against a real opentrack before anything in this repo relies on
-  it in either direction**, including the comments in `PacketEncoder.kt:12` and
-  `OpenTrackPacket.cs:120-123` that assert it today. Staying at 48 bytes is good
-  hygiene regardless, but it is not the justification for this design.
+- The repo has long said that plain opentrack discards oversized datagrams with
+  WSAEMSGSIZE, costing about 500 ms per CENTER press. Qt's Windows socket engine
+  swallows WSAEMSGSIZE and returns a truncated read, so opentrack most likely
+  reads the first 48 bytes and carries on. **Test this against a real opentrack
+  before anything in this repo relies on it either way**, including the comments
+  in `PacketEncoder.kt:12` and `OpenTrackPacket.cs:120-123` that assert it today.
+  Staying at 48 bytes is good practice anyway, but it is not why this design
+  exists.
 - "The mod cannot tell a Headcam stream from opentrack" is true and is a real
-  benefit, but see Identification: it is a heuristic, not an authentication.
+  benefit, but identification is a heuristic and proves nothing about the sender
+  (see Identification).
 
 ## Design constraint
 
-Every datagram is exactly 48 bytes and is a valid OpenTrack pose. No bursts, no
-size changes.
+Every datagram is exactly 48 bytes and is a valid OpenTrack pose. No bursts and
+no size changes.
 
-The marker is *inert*, not *invisible*. It is plainly visible in a hex dump
-(`H`, `C`, `M` at offsets 0, 8, 16 of every packet) and the zero-substitution
-rule below is observable by a consumer that tests a pose axis for exact zero.
-What it does not do is change any value by an amount any consumer can act on.
+The marker is inert, but it can be seen. It shows plainly in a hex dump (`H`,
+`C`, `M` at offsets 0, 8 and 16 of every packet), and a consumer that tests a
+pose axis for exact zero can observe the zero-substitution rule below. What the
+marker does not do is change any value by an amount a consumer could act on.
 
 ## Wire layout
 
-The packet is unchanged: six little-endian IEEE 754 doubles, in order
+The packet is unchanged: six little-endian IEEE 754 doubles, in the order
 `x, y, z, yaw, pitch, roll`, 48 bytes.
 
-The marker is six bytes carried in the low eight mantissa bits of each double.
-The wire encoding is little-endian, so the low eight mantissa bits of double `i`
-are wire byte `8 * i`. Stated in wire-byte terms this is endian-neutral; a
-big-endian host must byte-swap as it already must for the pose itself.
+The marker is six bytes, one in the low eight mantissa bits of each double. The
+wire encoding is little-endian, so the low eight mantissa bits of double `i` are
+wire byte `8 * i`. Stated as wire bytes this does not depend on the host's byte
+order. A big-endian host has to byte-swap, as it already does for the pose.
 
 | Wire offset | Carried in | Marker field |
 | --- | --- | --- |
@@ -69,12 +70,12 @@ big-endian host must byte-swap as it already must for the pose itself.
 | 32 | pitch | recenter counter (u8, wraps) |
 | 40 | roll  | checksum |
 
-The three magic bytes spell `HCM`, deliberately **not** `HCAM`. The trailer's
-4-byte magic is `HCAM` (`OpenTrackPacket.cs:42-45`) and the two must never be
-confused by a port author reading prose instead of the table. Call this one the
-in-band magic and never write it as `HCAM`.
+The three magic bytes spell `HCM`, on purpose, and **not** `HCAM`. The trailer's
+4-byte magic is `HCAM` (`OpenTrackPacket.cs:42-45`), and someone porting from the
+prose rather than the table must never mix the two up. Call this one the in-band
+magic and never write it as `HCAM`.
 
-Byte 3 is `(version << 4) | flags`. Version is 1. Flags:
+Byte 3 is `(version << 4) | flags`. The version is 1. Flags:
 
 | Bit | Meaning |
 | --- | --- |
@@ -83,37 +84,38 @@ Byte 3 is `(version << 4) | flags`. Version is 1. Flags:
 
 `checksum = (0xA5 + magic0 + magic1 + magic2 + versionflags + counter) & 0xFF`
 
-An additive checksum is deliberate. Against uniformly random low mantissa bits
-any surjective 8-bit function collides at 1/256, so a CRC of the same width
-would buy nothing here, and this is trivially portable. It is *not* as strong as
-a CRC in general: it is blind to compensating errors across fields. That is
-acceptable because the magic is validated separately and there is no adversary
-to defeat (see Identification).
+The checksum is additive on purpose. Against uniformly random low mantissa bits,
+any surjective 8-bit function collides at 1/256, so a CRC of the same width would
+gain nothing here, and an additive sum is trivial to port. In general it is
+weaker than a CRC: it cannot see errors that cancel out across fields. That is
+acceptable because the magic is checked separately and there is no adversary to
+defeat (see Identification).
 
-Offset 32 is the recenter counter in every version of this protocol. A future
-version may repurpose the flag nibble but must not move the counter, because a
-version-1 receiver reads offset 32 unconditionally once the magic and checksum
-validate.
+Offset 32 is the recenter counter in every version of this protocol. A later
+version may reuse the flag nibble but must not move the counter, because a
+version-1 receiver reads offset 32 without condition once the magic and checksum
+pass.
 
 ### Precision cost
 
 Overwriting the low eight mantissa bits moves a value by up to 255 ULP **in
-either direction**: this is an overwrite, not an OR, so a field whose low byte
-was already high can decrease. The sign bit is in the high byte and is never
-touched, so the sign never changes, but the magnitude can go either way.
+either direction**. The marker replaces the byte rather than ORing into it, so a
+field whose low byte was already high can go down. The sign bit is in the high
+byte and is never touched, so the sign never changes, but the magnitude can move
+either way.
 
-The relative bound is `255 x 2^-52` = `5.66e-14`, attained only when the
-significand is 1.0. Concretely:
+The relative bound is `255 x 2^-52` = `5.66e-14`, reached only when the
+significand is 1.0. For example:
 
-- yaw at 180 degrees is in binade [128, 256), so at most `255 x 2^-45` =
-  `7.25e-12` degrees.
-- a position of 50 cm is in binade [32, 64), so at most `255 x 2^-47` =
-  `1.81e-12` cm.
+- yaw at 180 degrees is in the binade [128, 256), so it moves by at most
+  `255 x 2^-45` = `7.25e-12` degrees.
+- a position of 50 cm is in the binade [32, 64), so it moves by at most
+  `255 x 2^-47` = `1.81e-12` cm.
 
-Both are far below any tracker's noise floor, and below float32 resolution,
-which matters because every consumer in this repo narrows to `float` on parse
-(`OpenTrackPacket.cs:83`, `:114`). That narrowing is what keeps the marker from
-disturbing the C++ session's exact-equality duplicate-sample filter
+Both are far below any tracker's noise floor and below float32 resolution. That
+second point matters because every consumer in this repo narrows to `float` on
+parse (`OpenTrackPacket.cs:83`, `:114`), and the narrowing is what keeps the
+marker from upsetting the C++ session's exact-equality duplicate-sample filter
 (`head_tracking_session.h:187-188`).
 
 This bound covers fields that are marked in place. Substituted fields (below)
@@ -121,376 +123,381 @@ are outside it.
 
 ### Non-normal fields
 
-Marking a double whose exponent field is zero produces a subnormal. Marking one
-whose exponent is all-ones produces something worse: `+Inf` (`7FF0...00`) with
-magic `0x48` written in becomes `7FF0000000000048`, a **signalling** NaN, and
-the reverse also happens (a NaN whose payload is only in the low byte becomes
-exactly `+Inf` when a zero counter byte is written). Verified.
+Marking a double whose exponent field is zero gives a subnormal. Marking one
+whose exponent is all ones is worse: `+Inf` (`7FF0...00`) with magic `0x48`
+written in becomes `7FF0000000000048`, a **signalling** NaN. The reverse also
+happens: a NaN whose payload is only in the low byte becomes exactly `+Inf` when
+a zero counter byte is written. Both have been verified.
 
 Rules, in order:
 
 1. If any of the six fields is NaN or infinite, **send the packet unmarked**. Do
-   not substitute. A tracker emitting Inf has a bug and the diagnostic must
-   survive to the receiver, which already rejects NaN and Inf
-   (`OpenTrackPacket.cs:76-81`). Losing the marker for those packets costs
-   nothing; the stream re-identifies as soon as sane values resume.
+   not substitute. A tracker that emits Inf has a bug, and the receiver has to see
+   it; the receiver already rejects NaN and Inf (`OpenTrackPacket.cs:76-81`).
+   Losing the marker on those packets costs nothing, and the stream
+   re-identifies as soon as sane values come back.
 2. Otherwise, for each field that is zero or subnormal, replace it with
-   `copysign(1e-9, value)` before writing the marker byte. Use `copysign`, not
-   `value < 0`, or `-0.0` maps to `+1e-9` and the Kotlin and Swift encoders
-   disagree bit-for-bit on a case that occurs on every session with position
-   disabled.
+   `copysign(1e-9, value)` before writing the marker byte. Use `copysign` and not
+   `value < 0`. With `value < 0`, `-0.0` maps to `+1e-9`, and the Kotlin and
+   Swift encoders then disagree bit for bit on a case that happens in every
+   session with position disabled.
 3. Write the six marker bytes.
 
-`1e-9` is chosen over leaving a subnormal on the wire because a subnormal
-operand can hit a microcode assist in a consumer's per-frame math. It is not
-immune to going subnormal downstream: a pure decay chain `x *= 0.15` reaches
-subnormal in about 3 seconds at 120 Hz. But starting from a realistic pose value
-of 0.5 instead only buys ~11 more frames, so the substitution does not
-meaningfully change anyone's subnormal exposure, and real smoothing filters
-converge on their input rather than decaying to zero.
+`1e-9` is used instead of leaving a subnormal on the wire because a subnormal
+operand can hit a microcode assist in a consumer's per-frame maths. It can still
+go subnormal downstream: a pure decay chain `x *= 0.15` reaches subnormal in
+about 3 seconds at 120 Hz. Starting from a realistic pose value of 0.5 instead
+only buys about 11 more frames, so the substitution makes no real difference to
+anyone's subnormal exposure, and real smoothing filters converge on their input
+rather than decaying to zero.
 
-Exact zero is not hypothetical: a user who disables position or locks roll makes
-those fields hard zeros for the whole session, which is why substitution exists
-rather than skip-marking. The cost is that those users ship `1e-9` instead of
-`0.0`, which any consumer testing `== 0.0` can observe. No consumer in this repo
-or in opentrack does, but the claim is "no consumer we know of", not "nobody
-can".
+Exact zero is common: a user who disables position or locks roll sends those
+fields as hard zeros for the whole session. That is why the rule substitutes
+instead of skipping the marker. The cost is that those users send `1e-9` instead
+of `0.0`, which a consumer testing `== 0.0` can see. No consumer in this repo or
+in opentrack does that, but that only covers the consumers we know of.
 
 ## Sender rules
 
 1. Encode the pose as now.
 2. Apply the non-normal rules above.
-3. Write the six marker bytes at wire offsets 0, 8, 16, 24, 32, 40.
-4. Every packet is marked. There is no burst and no unmarked steady state.
+3. Write the six marker bytes at wire offsets 0, 8, 16, 24, 32 and 40.
+4. Mark every packet. There is no burst and no unmarked steady state.
 5. Set NEUTRAL_PENDING from the moment a recenter is requested until the
    capture completes.
 6. **Increment the counter on every change to the wire zero, without exception.**
 
-Rule 6 is the invariant the receiver depends on, and the current app violates it
-in two places. `calibrate(recenterReason = null)`, the blind first-frame grab
+The receiver depends on rule 6, and the current app breaks it in two places.
+`calibrate(recenterReason = null)`, the blind first-frame grab
 (`HeadTrackingViewModel.kt:1083`), redefines the wire zero without firing
 `onRecenter`, so `signalRecenter` never runs. `handleSessionReset()`
-(`CalibrationCoordinator.kt:520-540`) zeroes the calibration offset silently.
-Either path moves the centre with no announcement, which the receiver reads as
-the player's head having moved. Both must bump the counter.
+(`CalibrationCoordinator.kt:520-540`) zeroes the calibration offset without
+saying so. Either path moves the centre with no announcement, and the receiver
+reads that as the player's head moving. Both must bump the counter.
 
-Rule 5 exists because an app-side recenter is not instantaneous. It is pending
-for `DETECTION_GRACE_S` + `STILL_HOLD_S` at minimum and up to
-`PENDING_MAX_WAIT_S` = 10 s (`CalibrationCoordinator.kt:86-92`), and throughout
-that window the app transmits against the *previous* neutral. A mod that
-identifies the stream during that window and discards its own centring would sit
-on a stale neutral for up to 10 seconds and then snap. NEUTRAL_PENDING lets the
-receiver hold instead.
+Rule 5 is there because an app-side recenter takes time. It is pending for at
+least `DETECTION_GRACE_S` + `STILL_HOLD_S`, and for up to `PENDING_MAX_WAIT_S` =
+10 s (`CalibrationCoordinator.kt:86-92`). Throughout that window the app sends
+poses against the *previous* neutral. A mod that identified the stream in that
+window and dropped its own centring would sit on a stale neutral for up to 10
+seconds and then snap. NEUTRAL_PENDING lets the receiver hold instead.
 
 ## Receiver rules
 
 ### Identification
 
-A packet is marked if the three magic bytes match, the version nibble is >= 1,
-and the checksum is correct. A source is identified when marked packets have
-been observed continuously across a window in which the pose values themselves
-changed: specifically 30 consecutive marked packets during which the upper seven
-bytes of at least one field differ from their value at the start of the window.
+A packet is marked if the three magic bytes match, the version nibble is >= 1
+and the checksum is correct. A source is identified after 30 consecutive marked
+packets during which the upper seven bytes of at least one field differ from
+their value at the start of the window. In other words, the marker has to stay
+valid while the pose values change.
 
-The motion requirement is not decoration. The per-packet false-positive rate
-against a uniform-random source is `2^-32`, about once per 1.1 years of
-continuous 120 Hz streaming, but consecutive packets from a real tracker are not
-independent draws. The sources that can collide are ones whose low mantissa
-bytes are *frozen*, and for those, `P(next packet also matches) = 1`. Requiring
-N consecutive matches buys nothing against exactly the population that can fail.
-Requiring the marker to stay valid while the values move does, because a low
-byte that is an artefact of the value cannot hold still while the value changes.
+The motion requirement matters. Against a uniformly random source, the chance
+that one packet passes is `2^-32`, about once per 1.1 years of continuous 120 Hz
+streaming. But consecutive packets from a real tracker are not independent. The
+sources that can collide are the ones whose low mantissa bytes are *frozen*, and
+for those, `P(next packet also matches) = 1`. Requiring N consecutive matches
+does nothing against exactly the sources that can fail. Requiring the marker to
+stay valid while the values move does, because a low byte that comes from the
+value cannot stay fixed while the value changes.
 
-Trackers that compute in float32 and widen to double cannot collide at all:
-widening zeroes the low 29 mantissa bits, so byte 0 is always `0x00` and the
-magic gate rejects immediately. That covers a large share of the third-party
-population.
+Trackers that compute in float32 and widen to double cannot collide at all.
+Widening zeroes the low 29 mantissa bits, so byte 0 is always `0x00` and the
+magic check rejects the packet at once. That covers a large share of third-party
+trackers.
 
-The marker is an identification hint, not authentication. There is no secret in
-it and this document is public. Anything on the network that wants to be
+The marker is a hint for identification and authenticates nothing. It holds no
+secret, and this document is public. Anything on the network that wants to be
 identified as a Headcam stream will be. See Threat model.
 
-**Identification is revocable.** It is dropped after 30 consecutive packets from
-the current source that fail the marker check, and cleared immediately on a
-source endpoint change. It is not sticky for the lifetime of the source. A
-sticky misidentification would be unrecoverable without restarting the game.
+**Identification can be revoked.** It is dropped after 30 consecutive packets
+from the current source that fail the marker check, and cleared at once when the
+source endpoint changes. It does not last for the lifetime of the source: a
+misidentification that stuck could not be undone without restarting the game.
 
 **Identification survives silence.** A source that goes quiet for minutes and
-returns keeps its identification and its counter baseline. Re-identifying from
-scratch would re-arm the mod's connection auto-recenter, which would then fire
-during the app's hold-still prompt and capture exactly the wrong centre, which
-is the failure this whole design exists to prevent. After a loss of 10 s the app
+comes back keeps its identification and its counter baseline. Identifying again
+from scratch would re-arm the mod's connection auto-recenter. That would then
+fire during the app's hold-still prompt and capture exactly the wrong centre,
+which is the failure this design exists to prevent. After 10 s of loss the app
 runs its own guided recenter and bumps the counter
-(`CalibrationCoordinator.kt:353-355`), so anything the receiver needs to learn
-it will be told.
+(`CalibrationCoordinator.kt:353-355`), so the receiver is told anything it needs
+to know.
 
-**Source state is a single slot**, not a table: the endpoint we are currently
-consuming, plus its identification state and counter baseline. No per-source map,
-because an unbounded map keyed on a remote-supplied endpoint is a memory
-exhaustion vector inside a game process. Two concurrent senders on one port is
-already broken today (neither receiver demuxes by source; `OpenTrackReceiver.cs:446`
-uses the endpoint only for an `IsLoopback` test) and stays out of scope. To
-avoid an interleaving sender making identification unreachable, a foreign packet
-does not immediately clear the slot; the 30-packet revocation window covers it.
+**Source state is a single slot**: the endpoint currently being read, plus its
+identification state and counter baseline. There is no per-source map, because
+an unbounded map keyed on an endpoint chosen by a remote sender could exhaust
+memory inside a game process. Two senders on one port at once are already broken
+today (neither receiver separates packets by source; `OpenTrackReceiver.cs:446`
+uses the endpoint only for an `IsLoopback` test) and stay out of scope. So that
+an interleaving sender cannot keep identification from ever completing, a
+foreign packet does not clear the slot at once; the 30-packet revocation window
+covers it.
 
 ### Centre semantics
 
 For an identified stream the receiver's centre is identity, for rotation and for
 position. It is set on identification and again on every counter change.
 
-The app has already subtracted its own neutral, so the stored centre expressed in
-wire terms *is* zero. There is no pose to transmit and nothing to subtract.
-Centring on the latest pose, which is what the trailer path does today
-(`HeadTrackingSession.cs:137`), is only correct when the packet arrives in the
-same instant the app zeroed. That is precisely the assumption that breaks when
-the mod starts late. Identity is correct in both cases and removes the
-double-subtract failure class (fixed once in `613a0d0`) by removing the
-subtraction.
+The app has already subtracted its own neutral, so in wire terms the centre is
+zero. There is no pose to send and nothing to subtract. Centring on the latest
+pose, which the trailer path does today (`HeadTrackingSession.cs:137`), is only
+right when the packet arrives at the same instant the app zeroed. That is the
+assumption that breaks when the mod starts late. Identity is right in both cases,
+and it removes the double-subtract class of bug (fixed once in `613a0d0`) by
+removing the subtraction.
 
-**Both centre levels must be zeroed, not just the processor.** The C# stack has
-two: the receiver-level offset (`OpenTrackReceiver._offsetYaw` etc., set by the
+**Zero both centre levels, not only the processor.** The C# stack has two: the
+receiver-level offset (`OpenTrackReceiver._offsetYaw` and the rest, set by the
 public `Recenter()`, subtracted inside `GetLatestPose()`, cleared only by
 `ResetOffset()`) and the processor-level centre (`TrackingProcessor.RecenterTo`,
 `PositionProcessor.SetCenter`). A mod that has ever called `receiver.Recenter()`
-carries a receiver-level bias that no processor-level identity can see or clear.
-The C++ stack is worse: it centres at the receiver level *on purpose*, because
-its `TrackingProcessor` centre manager overwrites rather than composes
-(`head_tracking_session.h:65-72`), and `UdpReceiver` has no `ResetOffset()` at
-all while its sibling `PollingUdpReceiver` does. See Implementation notes.
+carries a receiver-level bias that an identity centre at the processor level
+cannot see or clear. The C++ stack is worse. It centres at the receiver level *on
+purpose*, because its `TrackingProcessor` centre manager overwrites rather than
+composes (`head_tracking_session.h:65-72`), and `UdpReceiver` has no
+`ResetOffset()` at all while its sibling `PollingUdpReceiver` does. See
+Implementation notes.
 
-**Identification clears existing offsets, it does not merely suppress future
-ones.** This mattered because several auto-recenter sites fired before
-identification could complete. `StaticHeadTrackingCore.cs:149-154` centres on the
-first frame `IsReceiving` is true, and `IsReceiving` goes true after one packet
-(`OpenTrackReceiver.cs:447`), which is before a 30-packet identification window
-can close. `ViewMatrixTrackingController` centres on session start
-(`:310-323`), again after transition-in (`:343-363`), and again on every
-`OnTrackingEnabled` (`:257-264`). `HeadTrackingSession.Update` runs
-`HandleConnectionRecenter()` at line 122 before consuming the request at line
-124, and `StabilizationFrames` is publicly settable (`:86`). Suppression alone
-loses every one of those races. Clearing on identification wins them all,
-because whatever they set is discarded when identification lands.
+**Identification clears existing offsets; suppressing future ones is not
+enough.** This mattered because several auto-recenter sites fired before
+identification could complete:
 
-The mod's automatic connection recenter is additionally suppressed while a
-source is identified, so it cannot re-fire later.
+- `StaticHeadTrackingCore.cs:149-154` centres on the first frame `IsReceiving` is
+  true, and `IsReceiving` goes true after one packet (`OpenTrackReceiver.cs:447`),
+  before a 30-packet identification window can close.
+- `ViewMatrixTrackingController` centres on session start (`:310-323`), again
+  after transition-in (`:343-363`), and again on every `OnTrackingEnabled`
+  (`:257-264`).
+- `HeadTrackingSession.Update` runs `HandleConnectionRecenter()` at line 122
+  before it consumes the request at line 124, and `StabilizationFrames` is
+  publicly settable (`:86`).
+
+Suppression alone loses every one of those races. Clearing on identification
+wins all of them, because whatever they set is thrown away when identification
+lands.
+
+The mod's automatic connection recenter is also suppressed while a source is
+identified, so it cannot fire again later.
 
 ### The mod's own recenter hotkey
 
-A mod-side recenter must **compose** with the app's neutral and **survive**
-counter changes. It must not occupy the same slot as the stream centre.
+A recenter from the mod must **compose** with the app's neutral and **survive**
+counter changes. It must not share a slot with the stream centre.
 
-This is a requirement, not a nicety. The app's neutral is defined against the
-phone and cannot encode where the monitor is, so a player whose phone is mounted
-15 degrees off-axis needs a persistent mod-side correction. If a counter change
-wipes it, that correction is destroyed by every sagging stand
-(`DEVICE_MOVED` fires on a 5 degree tilt held 1.5 s), every 10-second face loss,
-and every display rotation, none of which the player initiated.
+This is required. The app's neutral is defined against the phone and cannot know
+where the monitor is, so a player whose phone is mounted 15 degrees off-axis
+needs a lasting correction on the mod side. If a counter change wiped it, the
+correction would be lost on every sagging stand (`DEVICE_MOVED` fires on a 5
+degree tilt held 1.5 s), every 10-second face loss and every display rotation,
+none of which the player started.
 
 ### Counter handling
 
-The counter is honoured only on a packet that passes the full magic, version and
+Read the counter only from a packet that passes the full magic, version and
 checksum check. Never read offset 32 from an unvalidated packet: on an
-unidentified stream that byte is a live mantissa bit that changes nearly every
-packet, which would fire a recenter per frame.
+unidentified stream that byte is a live mantissa byte that changes on nearly
+every packet, and reading it would fire a recenter every frame.
 
-A press is a counter delta of 1 to 127 treating the byte as wrapping. Do **not**
-test `!=`. UDP reorders and duplicates, and a sequence like `N-1, N, N-1, N`
-around a press produces three change events under `!=`, each resetting both
-interpolators and the processor smoothing and firing `OnRemoteRecenter`, which
-mods act on. Under the trailer this exposure was bounded by a 500 ms burst.
-Putting the counter on every packet makes it continuous, so the delta rule is
-load-bearing rather than a refinement.
+A press is a counter delta of 1 to 127, treating the byte as wrapping. Do **not**
+test `!=`. UDP reorders and duplicates packets, and a sequence like
+`N-1, N, N-1, N` around a press gives three change events under `!=`. Each one
+resets both interpolators and the processor smoothing and fires
+`OnRemoteRecenter`, which mods act on. With the trailer this was limited to a
+500 ms burst. With the counter on every packet it is continuous, so the delta
+rule is essential.
 
 On a press: reset the pose and position interpolators and the processor
-smoothing so the view snaps rather than blending from the pre-press drift, set
-both centre levels to identity, then notify (`OnRemoteRecenter`).
+smoothing so the view snaps instead of blending from the drift before the press,
+set both centre levels to identity, then notify (`OnRemoteRecenter`).
 
-While NEUTRAL_PENDING is set: do not fire the connection auto-recenter where a
-mod has opted back into it (one is coming), and hold the current centre. Adopt
-identity when the flag clears with the accompanying counter change.
+While NEUTRAL_PENDING is set, do not fire the connection auto-recenter where a
+mod has opted back into it (a recenter is coming), and hold the current centre.
+Take identity when the flag clears with its counter change.
 
-The counter is advisory *for centring*: the centre is identity whether or not any
-particular press was observed, so a missed press costs an interpolator reset
-rather than a wrong centre. It is not advisory for the mod's own hotkey offset,
-which is why that offset must survive counter changes rather than being cleared
-by them.
+For centring, the counter is only advisory: the centre is identity whether or
+not a given press was seen, so a missed press costs an interpolator reset and
+never a wrong centre. For the mod's own hotkey offset it is not advisory, which
+is why that offset must survive counter changes instead of being cleared by them.
 
 ## Threat model
 
-State it plainly rather than implying a guarantee the design cannot give.
+The design cannot guarantee anything here, and this section says so.
 
 The marker is unauthenticated and this spec is public. Anyone who can send UDP
-to the tracking port can present a conforming stream. Doing so lets them force
-the centre to identity, suppress the mod's auto-recenter, and, because neither
-receiver filters poses by source endpoint today, drive the player's view. That
-last part is true right now, before any of this ships: two forged 48-byte
-packets are not required, one is enough, because the receiver accepts whatever
-arrives.
+to the tracking port can send a conforming stream. That lets them force the
+centre to identity, suppress the mod's auto-recenter and, because neither
+receiver filters poses by source endpoint today, drive the player's view. The
+last part is already true before any of this ships: one forged 48-byte packet is
+enough, because the receiver accepts whatever arrives.
 
-So this protocol does not widen the existing exposure in any way that matters,
-and the honest mitigation is the one that was always needed: filter incoming
-poses to a single source endpoint. That is out of scope here but should be
-tracked separately.
+So this protocol does not widen the existing exposure in any way that matters.
+The real fix is the one that was always needed: accept poses from a single
+source endpoint only. That is out of scope here and should be tracked
+separately.
 
-Revocable identification (above) exists so an *accidental* misidentification
-recovers on its own. It is not a defence against a deliberate one.
+Revocable identification (above) lets an *accidental* misidentification recover
+on its own. It does not defend against a deliberate one.
 
 ## Removed from this version: the presence reply
 
-An earlier draft included an 8-byte "receiver alive" reply so the app could show
-a real connection indicator. It is cut, for three reasons that only surfaced
-under review:
+An earlier draft had an 8-byte "receiver alive" reply so the app could show a
+real connection indicator. It was cut for three reasons that came up in review:
 
-- It is not load-bearing. Once the counter is in-band, the mod needs nothing
-  from the app and the app needs nothing from the mod. The reply bought a badge.
-- It converts a silent port into a self-identifying, version-disclosing
-  responder. For anyone port-forwarding the tracking port for phone-over-WAN
-  use, that is an internet-wide enumerable oracle for "this host runs a
-  cameraunlock mod, this version, and the game is running right now". No
-  amplification argument speaks to that.
-- It regresses a hazard this repo has already fixed once. The C++ socket
-  disables `SIO_UDP_CONNRESET` with a comment explaining that Windows surfaces
+- Nothing needs it. With the counter in band, the mod needs nothing from the app
+  and the app needs nothing from the mod. The reply only bought a badge.
+- It turns a silent port into one that answers and gives away its version. For
+  anyone who forwards the tracking port to use a phone over the internet, that
+  lets anyone on the internet find "this host runs a cameraunlock mod, this
+  version, and the game is running right now". No argument about amplification
+  addresses that.
+- It brings back a problem this repo has already fixed once. The C++ socket
+  disables `SIO_UDP_CONNRESET`, with a comment explaining that Windows reports
   ICMP port-unreachable as a recv error and kills throughput
   (`udp_socket.cpp:61-71`). The C# receiver has no such ioctl
   (`OpenTrackReceiver.cs:135`) and handles only `TimedOut` and `Interrupted` in
-  its receive loop (`:451-470`). The moment it sends to a phone that has closed
+  its receive loop (`:451-470`). As soon as it sends to a phone that has closed
   its socket, `ConnectionReset` starts arriving and is swallowed without even
-  maintaining the disconnect counter.
+  updating the disconnect counter.
 
-Two of its rules were also unimplementable as written: "never reply to a
+Two of its rules also could not be implemented as written. "Never reply to a
 broadcast source" needs the datagram's *destination* address, which requires
-`IP_PKTINFO` and `ReceiveMessageFrom`, and on a multi-homed host the reply's
-source address is chosen by the routing table rather than by the interface the
-request arrived on, so a VPN or a Hyper-V adapter silently breaks it.
+`IP_PKTINFO` and `ReceiveMessageFrom`. And on a host with several network
+interfaces, the routing table chooses the reply's source address, not the
+interface the request came in on, so a VPN or a Hyper-V adapter breaks it with no
+error.
 
-If a connection indicator is wanted later it should be specified on its own,
-with those three problems solved first.
+If a connection indicator is wanted later, specify it on its own, with those
+three problems solved first.
 
 ## Implementation notes
 
-New public API required:
+New public API needed:
 
 - C++ `UdpReceiver::ResetOffset()`, to match `PollingUdpReceiver::ResetOffset()`
   (`polling_udp_receiver.cpp:184`). Without it the threaded C++ receiver cannot
-  be driven to identity at all.
-- A way to express "centre is identity" that also snaps. In C#,
+  be set to identity at all.
+- A way to set the centre to identity that also snaps. In C#,
   `TrackingProcessor.RecenterTo(TrackingPose.Zero)` sets the centre but leaves
   `_hasSmoothedValue` true, so the next `Process()` lerps
-  (`TrackingProcessor.cs:98-103`); `ResetSmoothing()` is also needed, and the
+  (`TrackingProcessor.cs:98-103`). `ResetSmoothing()` is needed too, and the
   order matters. Position identity is
   `PositionProcessor.SetCenter(default(PositionData))`.
-- Marker parse helpers must ship a `byte[]` overload. The `ReadOnlySpan<byte>`
-  paths in `OpenTrackPacket.cs:154` are gated behind
+- The marker parse helpers must have a `byte[]` overload. The
+  `ReadOnlySpan<byte>` paths in `OpenTrackPacket.cs:154` are gated behind
   `NETSTANDARD2_1_OR_GREATER || NET5_0_OR_GREATER`, so net35/net40/net472/
   netstandard2.0 get nothing from them. `double.IsSubnormal` is .NET Core 3.0+,
-  so the sender-side check needs `BitConverter.DoubleToInt64Bits` with manual
-  exponent masking on the old targets.
+  so on the old targets the sender-side check needs
+  `BitConverter.DoubleToInt64Bits` and masks the exponent by hand.
 
-Consumers to change, none of which the first draft listed:
+Consumers to change (the first draft listed none of them):
 
 - C#: `OpenTrackPacket.cs`, `OpenTrackReceiver.cs`, `HeadTrackingSession.cs`,
   `RemoteRecenter.cs`, `StaticHeadTrackingCore.cs:149-162` and `:247-252`,
   `ViewMatrixTrackingController.cs:180-184`, `:257-264`, `:310-323`, `:325-329`,
   `:343-363`.
-- C++: `opentrack_packet.h`, `head_tracking_session.h`, plus the `.cpp` files
+- C++: `opentrack_packet.h`, `head_tracking_session.h`, and the `.cpp` files
   that hold the counter state: `udp_receiver.cpp:292`, `:316-321`,
   `udp_receiver.h:141-143`, `polling_udp_receiver.cpp:62`, `:217-222`,
   `polling_udp_receiver.h:76`, `:126-127`.
 - Rust: `bioshock-infinite-headtracking/src/opentrack.rs` and
-  `bioshock-remastered-headtracking/src/opentrack.rs`. These use a wall-clock
-  gap re-arm rather than a timeout counter, so the edit differs from the C# one.
+  `bioshock-remastered-headtracking/src/opentrack.rs`. These re-arm on a
+  wall-clock gap instead of a timeout counter, so the edit differs from the C#
+  one.
 - Lua: none. The Cyberpunk mod's `modules/udp.lua` reads a flag off a text frame
-  produced by the vendored C++ core over TCP and never sees a packet byte. The
-  additive checksum needs no Lua justification; that rationale is dropped.
+  that the vendored C++ core produces over TCP, and never sees a packet byte. The
+  additive checksum therefore needs no justification on Lua grounds, and that
+  argument has been dropped.
 
 Tests that will fail on day one and must be updated in the same change:
 
-- `RecenterTrailerTests.cs:137-157` sends a non-zeroed pose `(45, 30, 15)` with a
-  counter change and asserts the output is 0. That holds only under
-  `RecenterTo(latest)`; under identity it becomes 45/30/15.
+- `RecenterTrailerTests.cs:137-157` sends a pose that is not zeroed,
+  `(45, 30, 15)`, with a counter change and asserts the output is 0. That holds
+  only under `RecenterTo(latest)`. Under identity the output is 45/30/15.
 - `cpp/tests/session_tests.cpp:312-331` asserts `GetLastRaw().yaw == 0` and
   depends on `Recenter()` changing the receiver's offset.
   `head_tracking_session.h:72` names this test as the guard for exactly this
   refactor.
 
-Open items found while reviewing, not caused by this protocol, worth separate
-tracking: `OpenTrackReceiver.cs:13` claims the coordinate transformer is applied
-at receive time, but `ReceiveLoop` never touches it and no session calls the
-transformed accessor, so a configured transformer is dead code. And the C++
-auto-recenter is already a hold-still settle detector keyed on packets
-(`head_tracking_session.h:138-167`), not the frame-counted one the C# side still
-runs, so the two implementations disagree today.
+Problems found during review that this protocol did not cause, to be tracked
+separately:
+
+- `OpenTrackReceiver.cs:13` says the coordinate transformer is applied at receive
+  time, but `ReceiveLoop` never touches it and no session calls the transformed
+  accessor, so a configured transformer is dead code.
+- The C++ auto-recenter is already a hold-still settle detector keyed on packets
+  (`head_tracking_session.h:138-167`), while the C# side still counts frames, so
+  the two implementations disagree today.
 
 ## Migration
 
-Apps ship through the App Store and Play Store and auto-update within days. Mods
-update when a user re-downloads an installer ZIP, which can be months, and every
-mod pins the core as a submodule tracking `main` rather than a version. There is
-no release-cycle mechanism to hang a deprecation on: the csproj is at
-`1.0.0` and the repo has no tags. So the ordering is driven by the slow side.
+The apps ship through the App Store and Play Store and auto-update within days.
+Mods update when a user downloads a new installer ZIP, which can take months, and
+every mod pins the core as a submodule that tracks `main` rather than a version.
+There is no release cycle to hang a deprecation on: the csproj is at `1.0.0` and
+the repo has no tags. So the slow side sets the order.
 
-1. Receivers accept in-band markers **and** the existing trailer. The trailer
-   path switches to identity centre semantics at the same time, which is safe
-   for shipped apps: they zero their output before signalling, so identity was
-   always right at press time. Mark the trailer constants and
-   `TryParseRecenterCounter` `[Obsolete]` in this step, since C# `public const`
-   is inlined at the consumer's compile site and silent removal later breaks
-   recompiles rather than loads.
-2. Apps emit in-band markers on every packet and **keep** emitting the trailer.
-   Android and iOS move together.
+1. Receivers accept the in-band marker **and** the existing trailer. At the same
+   time the trailer path switches to identity centring. That is safe for shipped
+   apps: they zero their output before signalling, so identity was always right
+   at press time. Mark the trailer constants and `TryParseRecenterCounter`
+   `[Obsolete]` in this step, because C# inlines a `public const` into the
+   consumer when it compiles. Removing one without warning later breaks the
+   mod's next build, not the mod already shipped.
+2. The apps mark every packet and **keep** sending the trailer. Android and iOS
+   move together.
 3. The trailer comes out of the apps only once the mod fleet has actually
-   re-synced, measured by mod releases rather than by elapsed time. An app-side
-   removal that lands before a mod re-syncs silently costs that mod its remote
-   recenter with no diagnostic.
-4. Receivers drop trailer parsing at a major bump, which first requires the repo
-   to have versioning at all.
+   re-synced, measured by mod releases and not by elapsed time. If the apps drop
+   it before a mod re-syncs, that mod loses its remote recenter with no
+   diagnostic.
+4. Receivers drop trailer parsing at a major version bump, which first needs the
+   repo to have versions at all.
 
 `PacketEncoder.kt` and `PacketEncoder.swift` are described elsewhere as mirrors
-that must not diverge. They already have: Swift splits `encode` and
-`encodeForBroadcast` and carries a test-reset hook, Kotlin has one `encode` that
-appends the trailer for every consumer, and the recenter-reason enums differ.
-Do not assume a shared implementation can be ported once.
+that must not diverge. They already have. Swift splits `encode` and
+`encodeForBroadcast` and has a test-reset hook, Kotlin has one `encode` that
+appends the trailer for every consumer, and their recenter-reason enums differ.
+Do not assume one implementation can be ported to both.
 
 **The USB path needs an explicit decision.** iOS's TCP transport keeps fixed
 48-byte frames because `headcam-usb` framing depends on it
 (`PacketEncoder.swift:13-14`, `TCPTrackingServer.swift:183`), and
-`headcam-usb/src/forwarder.rs:14` forwards to UDP 4242, the same port every mod
-binds. In-band marking fits that path with no framing change, so USB users would
-gain remote recenter for the first time. That is a feature nobody has asked for;
-decide it rather than letting it happen.
+`headcam-usb/src/forwarder.rs:14` forwards to UDP 4242, the port every mod binds.
+In-band marking works on that path with no framing change, so USB users would get
+remote recenter for the first time. Nobody has asked for that. Decide it on
+purpose instead of letting it happen.
 
 ## Consequences for other trackers
 
-- opentrack, Tobii, SmoothTrack and anything else sending plain OpenTrack are
-  unaffected on the wire. They receive nothing from us, and the marker changes
-  nothing they can read.
-- A Headcam stream relayed through opentrack arrives with the marker destroyed,
-  because opentrack resamples every axis through a 16384-bucket integer-indexed
-  spline LUT and clamps the result, so the output is a function of LUT samples
-  rather than of the input's low bits. There is no bypass configuration. The mod
-  treats it as unidentified and, where a mod has opted back into it, falls back
-  to its own auto-recenter. That was the behaviour for that chain before the
-  auto-recenter became opt-in.
-- A **pure byte relay** (socat, a fan-out forwarder, a router hairpin) preserves
-  the marker exactly, so identification and remote recenter do survive one. The
-  mod identifies the relay's endpoint. Several phones behind one relay collapse
-  to a single endpoint and their counters will interleave; that configuration is
-  not supported.
-- opentrack's UDP tracker defaults to the same port 4242 and binds with
-  `ShareAddress | ReuseAddressHint`. Co-residency on one PC is a pre-existing
-  hazard this repo already documents (`udp_socket.cpp:40-48`) and this protocol
-  neither improves nor worsens it.
+- opentrack, Tobii, SmoothTrack and anything else that sends plain OpenTrack see
+  no change on the wire. We send them nothing, and the marker changes nothing
+  they read.
+- A Headcam stream relayed through opentrack arrives with the marker destroyed.
+  opentrack resamples every axis through a 16384-bucket integer-indexed spline
+  LUT and clamps the result, so the output depends on LUT samples and not on the
+  input's low bits. No configuration bypasses this. The mod treats such a stream
+  as unidentified and, where a mod has opted back into it, falls back to its own
+  auto-recenter. That is what this chain did before the auto-recenter became
+  opt-in.
+- A **pure byte relay** (socat, a fan-out forwarder, a router hairpin) keeps the
+  marker exactly, so identification and remote recenter work through one. The
+  mod identifies the relay's endpoint. Several phones behind one relay share a
+  single endpoint and their counters interleave; that setup is not supported.
+- opentrack's UDP tracker also defaults to port 4242 and binds with
+  `ShareAddress | ReuseAddressHint`. Running both on one PC is an existing
+  problem this repo already documents (`udp_socket.cpp:40-48`), and this
+  protocol makes it neither better nor worse.
 
 ## Conformance vector
 
 Pose `x=1.0, y=2.0, z=3.0, yaw=10.0, pitch=-5.0, roll=0.0`, version 1, flags 0,
 counter 7.
 
-- roll is zero, so it is substituted with `+1e-9` before marking.
+- roll is zero, so it is replaced with `+1e-9` before marking.
 - byte 3 = `(1 << 4) | 0` = `0x10`.
 - checksum = `(0xA5 + 0x48 + 0x43 + 0x4D + 0x10 + 0x07) & 0xFF` = `0x94`.
 
-The 48 bytes on the wire, which is the only thing worth diffing against:
+The 48 bytes on the wire, which is what to diff against:
 
 ```text
 off 0  : 48 00 00 00 00 00 F0 3F
@@ -512,23 +519,23 @@ Resulting values:
 | pitch | `-(5.0 + 7 x 2^-50)` | `-6.217e-15` |
 | roll | `1e-9` with low byte `0x94` | `-2.068e-25` |
 
-Note the last two rows. pitch is negative and grows in magnitude here only
-because its low byte was `0x00`; roll **decreases**, because `1e-9` has low byte
-`0x95` and the marker overwrites it with a smaller value. Any test vector whose
-inputs all have zero low bytes will hide that the operation is an overwrite, so
-implementations should also be tested against inputs with high low bytes.
+Look at the last two rows. pitch is negative and grows in magnitude here only
+because its low byte was `0x00`. roll **decreases**, because `1e-9` has low byte
+`0x95` and the marker overwrites it with a smaller one. A test vector whose
+inputs all have zero low bytes hides the fact that the marker overwrites, so also
+test implementations with inputs whose low bytes are high.
 
 ## Rejected alternatives
 
-- **Periodic hello from the app.** Any announce packet is oversized. Even if the
-  WSAEMSGSIZE cost turns out to be zero, a recurring size change in a stream
-  that is otherwise fixed-width is a compatibility risk with no upside once the
-  counter fits in the payload.
-- **Trailer plus a receiver reply to trigger a re-burst.** Needs bidirectional
-  traffic to fix what six spare bytes fix outright, and leaves the oversized
-  burst in the protocol permanently. See also the reply channel's own problems
+- **Periodic hello from the app.** Any announce packet is oversized. Even if
+  WSAEMSGSIZE turns out to cost nothing, a recurring size change in an otherwise
+  fixed-width stream is a compatibility risk with no benefit once the counter
+  fits in the payload.
+- **Trailer plus a receiver reply that asks for another burst.** It needs
+  traffic both ways to fix what six spare bytes fix on their own, and it keeps the
+  oversized burst in the protocol for good. See also the reply's own problems
   above.
-- **ICMP port-unreachable sniffing in the app.** Zero wire footprint, but the
-  evidence is one-sided: errors prove nobody is listening, silence proves
-  nothing, because a firewall dropping inbound traffic is indistinguishable from
-  a live receiver.
+- **Sniffing ICMP port-unreachable in the app.** It adds nothing to the wire, but
+  the evidence only works one way: errors prove nobody is listening, and silence
+  proves nothing, because a firewall dropping inbound traffic looks the same as a
+  live receiver.
