@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -321,34 +322,54 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         if (clear(at, 4) && !overlaps(at, 4, h.cls, 8) && !overlaps(at, 4, h.name, fname)) spots.push_back(at);
     std::vector<std::uint32_t> allDefaults(spots.size(), ~0u), anyOther(spots.size(), 0), anyClass(spots.size(), 0);
     std::size_t defaults = 0;
-    // Whether a name entry is a class default's, "Default__<class>", by its
-    // index; nothing for a name that cannot be read (a wide one), whose object
-    // is left out.
-    std::unordered_map<std::uint32_t, std::optional<bool>> isDefault;
+    // A class default is named "Default__" and its own class's name. A default
+    // subobject can take a name of that shape for another class: Pacific Drive's
+    // Default__LocalWhiteboardComponent makes one named
+    // Default__LocalWhiteboardComponent of class Whiteboard, without
+    // RF_ClassDefaultObject. By name index, the class a class default of that
+    // name would be the default of, lower case as FNames compare ("" for any
+    // other name); nothing for a name that cannot be read (a wide one), whose
+    // object is left out.
+    std::unordered_map<std::uint32_t, std::optional<std::string>> defaultOf;
+    std::unordered_map<std::uint32_t, std::string> classNames;
+    const auto isDefault = [&](const std::uint8_t* raw) -> std::optional<bool> {
+        std::uint32_t nameIndex;
+        std::memcpy(&nameIndex, raw + h.name, 4);
+        auto known = defaultOf.find(nameIndex);
+        if (known == defaultOf.end()) {
+            constexpr std::string_view kPrefix = "Default__";
+            const std::string name = NameString(mem, objects.names, nameIndex);
+            std::optional<std::string> of;
+            if (!name.empty()) of = name.rfind(kPrefix, 0) == 0 ? Lower(name.substr(kPrefix.size())) : std::string{};
+            known = defaultOf.emplace(nameIndex, std::move(of)).first;
+        }
+        if (!known->second) return std::nullopt;
+        if (known->second->empty()) return false;
+        std::uint64_t cls;
+        std::memcpy(&cls, raw + h.cls, 8);
+        const std::uint32_t classIndex = mem.Or0<std::uint32_t>(cls + h.name);
+        auto className = classNames.find(classIndex);
+        if (className == classNames.end()) className = classNames.emplace(classIndex, Lower(NameString(mem, objects.names, classIndex))).first;
+        return *known->second == className->second;
+    };
     objects.ForEach([&](std::uintptr_t obj) {
         std::uint8_t raw[kHeaderSpan];
         if (!mem.Read(obj, raw, sizeof raw)) return false;
-        std::uint32_t nameIndex;
-        std::memcpy(&nameIndex, raw + h.name, 4);
-        auto known = isDefault.find(nameIndex);
-        if (known == isDefault.end()) {
-            const std::string name = NameString(mem, objects.names, nameIndex);
-            known = isDefault.emplace(nameIndex, name.empty() ? std::nullopt : std::optional<bool>(name.rfind("Default__", 0) == 0)).first;
-        }
-        if (!known->second) return false;
+        const std::optional<bool> def = isDefault(raw);
+        if (!def) return false;
         std::uint64_t cls;
         std::memcpy(&cls, raw + h.cls, 8);
         for (std::size_t i = 0; i < spots.size(); ++i) {
             std::uint32_t word;
             std::memcpy(&word, raw + spots[i], 4);
-            if (*known->second) allDefaults[i] &= word;
+            if (*def) allDefaults[i] &= word;
             else anyOther[i] |= word;
             // A class default whose class is UClass (Default__Class, which The Outer Worlds:
             // Spacer's Choice Edition makes) carries every bit the class defaults share, so it
             // would clear RF_ArchetypeObject from them.
-            if (cls == meta && !*known->second) anyClass[i] |= word;
+            if (cls == meta && !*def) anyClass[i] |= word;
         }
-        if (*known->second) ++defaults;
+        if (*def) ++defaults;
         return false;
     });
     if (defaults < kMinDefaults) {
@@ -363,6 +384,52 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
     if (cdo.size() != 1) {
         why = std::to_string(cdo.size()) + " header bits are set on all " + std::to_string(defaults) +
               " class defaults and on no other object, not one (RF_ClassDefaultObject)";
+        if (!cdo.empty()) {
+            for (const auto& [i, bit] : cdo) {
+                char each[32];
+                std::snprintf(each, sizeof each, " 0x%x at +0x%zx", bit, spots[i]);
+                why += each;
+            }
+            return std::nullopt;
+        }
+        // Which objects keep the likeliest bit from being it: the bit the fewest
+        // objects stand against, and the first four of those objects.
+        std::vector<std::size_t> against(spots.size() * 32, 0);
+        objects.ForEach([&](std::uintptr_t obj) {
+            std::uint8_t raw[kHeaderSpan];
+            if (!mem.Read(obj, raw, sizeof raw)) return false;
+            const std::optional<bool> def = isDefault(raw);
+            if (!def) return false;
+            for (std::size_t i = 0; i < spots.size(); ++i) {
+                std::uint32_t word;
+                std::memcpy(&word, raw + spots[i], 4);
+                for (std::size_t b = 0; b < 32; ++b)
+                    if (((word >> b) & 1u) != (*def ? 1u : 0u)) ++against[i * 32 + b];
+            }
+            return false;
+        });
+        const std::size_t best = static_cast<std::size_t>(std::min_element(against.begin(), against.end()) - against.begin());
+        const std::size_t spot = spots[best / 32];
+        const std::uint32_t bit = 1u << (best % 32);
+        char head[128];
+        std::snprintf(head, sizeof head, "; nearest is bit 0x%x at +0x%zx, which %zu objects stand against, first:", bit, spot,
+                      against[best]);
+        why += head;
+        Objects named = objects;
+        named.header = h;
+        int shown = 0;
+        objects.ForEach([&](std::uintptr_t obj) {
+            std::uint8_t raw[kHeaderSpan];
+            if (!mem.Read(obj, raw, sizeof raw)) return false;
+            const std::optional<bool> def = isDefault(raw);
+            std::uint32_t word;
+            std::memcpy(&word, raw + spot, 4);
+            if (!def || ((word & bit) != 0) == *def) return false;
+            char line[64];
+            std::snprintf(line, sizeof line, " (slot %d, flags 0x%x)", mem.Or0<std::int32_t>(obj + kUObjectIndex), word);
+            why += std::string(" ") + (*def ? "class default " : "") + named.PathName(obj) + " of class " + named.ClassName(obj) + line;
+            return ++shown == 4;
+        });
         return std::nullopt;
     }
     const std::size_t at = cdo[0].first;

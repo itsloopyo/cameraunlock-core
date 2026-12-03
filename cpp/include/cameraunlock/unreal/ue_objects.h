@@ -106,7 +106,8 @@ struct Objects {
 // The header of `objects` (whose own header is not read): ClassPrivate and
 // NamePrivate are where every object's class's class is one object, itself,
 // named "Class"; ObjectFlags and RF_ClassDefaultObject are the dword and the
-// bit set on every object named "Default__..." and on no other, and
+// bit set on every class default (an object named "Default__" and its own
+// class's name) and on no other object, and
 // RF_ArchetypeObject the other bit every class default carries and no native
 // class does. Nothing, with `why`, unless each is found once; `notLoaded` is
 // set while the engine has made too few class defaults to tell.

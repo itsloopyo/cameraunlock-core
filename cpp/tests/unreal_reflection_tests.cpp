@@ -115,9 +115,11 @@ private:
 
 // UObjectBase as every UE4 and UE5 build lays it out, planted by the builder
 // and expected back from FindObjectHeader: ObjectFlags, ClassPrivate and
-// NamePrivate, RF_Public, RF_Standalone, RF_ClassDefaultObject, RF_ArchetypeObject and RF_Transient.
+// NamePrivate, RF_Public, RF_Standalone, RF_ClassDefaultObject, RF_ArchetypeObject, RF_Transient
+// and RF_DefaultSubObject.
 constexpr std::size_t kHeaderFlags = 0x08, kHeaderClass = 0x10, kHeaderName = 0x18;
-constexpr std::uint32_t kPublic = 0x1, kStandalone = 0x2, kClassDefault = 0x10, kArchetype = 0x20, kTransient = 0x40;
+constexpr std::uint32_t kPublic = 0x1, kStandalone = 0x2, kClassDefault = 0x10, kArchetype = 0x20, kTransient = 0x40,
+                        kDefaultSubObject = 0x40000;
 // EFunctionFlags: FUNC_Net, NetServer, NetClient, NetValidate.
 constexpr std::uint32_t kFuncNet = 0x40, kFuncNetServer = 0x200000, kFuncNetClient = 0x1000000, kFuncNetValidate = 0x80000000;
 
@@ -203,7 +205,7 @@ public:
 
     Arena arena;
     std::map<std::string, std::uintptr_t> obj;
-    std::int32_t padDefaults = 0;  // the slot of the first of the padding's class defaults
+    std::int32_t padDefaults = 0;  // the slot of the first of the padding's classes, each followed by its class default
     std::uintptr_t processEvent = 0, namesAt = 0, objectsAt = 0;
     // A name past the first block or chunk, and its index.
     std::uint32_t secondBlockName = 0;
@@ -298,8 +300,10 @@ private:
         arena.Put<std::int32_t>(o + kUObjectIndex, index);
         arena.Put<std::uint64_t>(o + kHeaderClass, cls);
         arena.Put<std::uint32_t>(o + kHeaderName, Name(name));
-        // Every class default is an archetype too; its default subobjects are archetypes only.
-        if (name.rfind("Default__", 0) == 0) arena.Put<std::uint32_t>(o + kHeaderFlags, kPublic | kClassDefault | kArchetype);
+        // Every class default, named Default__ and its class's name, is an archetype too; its
+        // default subobjects are archetypes only.
+        if (name.rfind("Default__", 0) == 0 && cls && arena.Or0<std::uint32_t>(cls + kHeaderName) == Name(name.substr(9)))
+            arena.Put<std::uint32_t>(o + kHeaderFlags, kPublic | kClassDefault | kArchetype);
         else if (outer && arena.Or0<std::uint32_t>(outer + kHeaderFlags) & kClassDefault)
             arena.Put<std::uint32_t>(o + kHeaderFlags, kPublic | kArchetype);
         arena.Put<std::uint64_t>(o + (g_.casePreserving ? 0x28 : 0x20), outer);
@@ -579,8 +583,19 @@ private:
         // defaults enough to read the flags off.
         while (slots_.size() < 0x500) NewObject("Pad" + std::to_string(slots_.size()), object, core, 0x40);
         padDefaults = static_cast<std::int32_t>(slots_.size());
-        for (int i = 0; i < 40; ++i) NewObject("Default__Pad" + std::to_string(i), object, core, 0x40);
+        for (int i = 0; i < 40; ++i) {
+            const std::string pad = "PadClass" + std::to_string(i);
+            NewObject("Default__" + pad, Cls(pad.c_str(), core, object), core, 0x40);
+        }
         NewObject("PadComponent", object, slots_.back(), 0x40);
+        // Pacific Drive: the class default of LocalWhiteboardComponent makes a default
+        // subobject of class Whiteboard named Default__LocalWhiteboardComponent, with
+        // RF_Public, RF_ArchetypeObject and RF_DefaultSubObject (0x40021) and no
+        // RF_ClassDefaultObject (read in the game, 2026-12-03).
+        const std::uintptr_t whiteboardOwner = NewObject("Default__LocalWhiteboardComponent",
+                                                         Cls("LocalWhiteboardComponent", engine, object), engine, 0x40);
+        obj["whiteboardSubobject"] = NewObject("Default__LocalWhiteboardComponent", Cls("Whiteboard", engine, object), whiteboardOwner, 0x40);
+        arena.Put<std::uint32_t>(obj["whiteboardSubobject"] + kHeaderFlags, kPublic | kArchetype | kDefaultSubObject);
         BuildArray();
         for (std::uintptr_t fn : {processEvent, pastTheEnd_}) {
             const std::uintptr_t disp = fn + 13;
@@ -791,6 +806,23 @@ void TestClassDefaultOfClass() {
     if (!r.found) return;
     CHECK(r.found->objects.header.classDefault == kClassDefault);
     CHECK(r.found->objects.header.archetype == kArchetype);
+}
+
+// A default subobject named like a class default of another class (Pacific
+// Drive's Default__LocalWhiteboardComponent of class Whiteboard) is no class
+// default: the header is still found, and the subobject is not taken for one.
+void TestSubobjectNamedLikeClassDefault() {
+    std::cout << "  -- default subobject named Default__<another class>\n";
+    for (const Generation* g : {&kUE427, &kUE5, &kCasePreserving}) {
+        World w(*g);
+        const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
+        if (!r.found) std::cout << "     " << g->label << " stopped at " << StageName(r.reached) << ": " << r.why << "\n";
+        CHECK(r.found.has_value());
+        if (!r.found) continue;
+        CHECK(r.found->objects.header.classDefault == kClassDefault);
+        CHECK(r.found->objects.header.archetype == kArchetype);
+        CHECK(!r.found->objects.IsClassDefault(w.obj["whiteboardSubobject"]));
+    }
 }
 
 // Loaded before the engine created Default__Actor: discovery stops at
@@ -1226,6 +1258,7 @@ int RunUnrealReflectionTests() {
         TestGeneration(*g);
     TestObjectHeaderRefusals();
     TestClassDefaultOfClass();
+    TestSubobjectNamedLikeClassDefault();
     TestClassDefaultNotYetCreated();
     TestNativeFunctionsNotYetMade();
     TestNameMatches();
