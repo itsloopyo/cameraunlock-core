@@ -491,6 +491,11 @@ void UdpReceiver::HandleDatagram(const char* buffer, int bytesReceived, const so
         m_hasRecenterCounter = true;
     }
 
+    // A frame tells a new pose from the one it has by this timestamp, so two poses must never
+    // share one. Two datagrams queued back to back can be taken in the same microsecond, and
+    // the second pose would then read as the first one again and never be followed.
+    const int64_t publishedUs = nowUs > prevTs ? nowUs : prevTs + 1;
+
     {
         // A press is the one discontinuity the tracker announces, so the
         // gate has nothing left to decide - take the pose it carries.
@@ -517,7 +522,7 @@ void UdpReceiver::HandleDatagram(const char* buffer, int bytesReceived, const so
             std::lock_guard<std::mutex> lock(m_snapshotMutex);
             m_snapshot.sequence += 1;
             if (pressed) m_snapshot.centers += 1;
-            m_snapshot.received_us = nowUs;
+            m_snapshot.received_us = publishedUs;
             m_snapshot.yaw = pose.yaw;
             m_snapshot.pitch = pose.pitch;
             m_snapshot.roll = pose.roll;
@@ -535,7 +540,7 @@ void UdpReceiver::HandleDatagram(const char* buffer, int bytesReceived, const so
 
         m_isRemoteConnection.store(IsRemoteAddress(senderAddr), std::memory_order_relaxed);
 
-        m_lastReceiveTimestamp.store(nowUs, std::memory_order_release);
+        m_lastReceiveTimestamp.store(publishedUs, std::memory_order_release);
         m_publishedPoses.fetch_add(1, std::memory_order_release);
     }
 }

@@ -71,7 +71,8 @@ struct HasRemoteConnection<T, std::void_t<decltype(std::declval<T&>().IsRemoteCo
 /// returns true still gets the recenter.
 ///
 /// GetLastReceiveTimestamp() is how Update() tells a new packet from one it has
-/// already taken. A receiver filled on another thread moves it after the pose
+/// already taken, so it has to change with every pose the receiver publishes: two
+/// poses that share one lose the second. A receiver filled on another thread moves it after the pose
 /// and position it belongs to are in place, with a release store, and reads it
 /// with acquire, as UdpReceiver does: Update() reads it before the pose, so the
 /// pose it reads is never older than the packet the timestamp marks.

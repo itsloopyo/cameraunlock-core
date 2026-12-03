@@ -52,7 +52,8 @@ struct PoseSnapshot {
     /// before knows whether a press came with this pose or with one it did not see in
     /// between. Nothing in core acts on a press.
     uint64_t centers = 0;
-    /// When the datagram arrived, on the steady clock, in microseconds.
+    /// When the datagram arrived, on the steady clock, in microseconds. A pose taken in the
+    /// same microsecond as the one before gets one microsecond more, so no two poses share it.
     int64_t received_us = 0;
     /// Degrees, as the tracker sent them: Recenter()'s offset is not taken off.
     float yaw = 0.0f;
@@ -163,7 +164,9 @@ public:
     /// True when that Start() failed because another socket holds the port.
     bool StartFoundPortInUse() const { return m_startFoundPortInUse; }
 
-    /// Timestamp of the last received packet (microseconds on the steady clock).
+    /// Timestamp of the last received packet (microseconds on the steady clock), moved on by
+    /// one microsecond where the clock has not moved since the pose before, so that it
+    /// changes with every published pose.
     /// Compare across frames to detect new samples for interpolation. It moves after
     /// the pose and position of its packet are in place, so a GetRotation() or
     /// GetPosition() made after this read is that packet's or a newer one's.

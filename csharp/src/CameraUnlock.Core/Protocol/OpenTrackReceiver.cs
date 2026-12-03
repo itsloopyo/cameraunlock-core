@@ -734,7 +734,14 @@ namespace CameraUnlock.Core.Protocol
                             // after the rotation let GetLatestPosition pair a new timestamp
                             // with the previous packet's position, which the interpolator
                             // reads as a new sample and latches one sample behind.
-                            Interlocked.Exchange(ref _timestampTicks, Stopwatch.GetTimestamp());
+                            //
+                            // A frame tells a new pose by this timestamp moving, so two poses
+                            // never share one: two datagrams queued back to back can be taken
+                            // in one tick, and the second would read as the first again.
+                            long publishedTicks = Stopwatch.GetTimestamp();
+                            long previousTicks = Interlocked.Read(ref _timestampTicks);
+                            if (publishedTicks <= previousTicks) publishedTicks = previousTicks + 1;
+                            Interlocked.Exchange(ref _timestampTicks, publishedTicks);
 
                             // Back to even: the group is now consistent.
                             Interlocked.Increment(ref _publishSeq);

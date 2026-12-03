@@ -507,6 +507,31 @@ int RunReceiverTests() {
               "a datagram too short to be a pose is counted and not published");
     }
 
+    // ---- UdpReceiver: two poses taken in one microsecond ----
+    //
+    // A frame tells a new pose by the timestamp moving, and two datagrams queued back to back
+    // can be taken in the same microsecond. The second must still read as new.
+    std::cout << "UdpReceiver same-microsecond tests:\n";
+    {
+        using cameraunlock::detail::UdpReceiverTestAccess;
+        UdpReceiver rx;
+        rx.SetLog([](const std::string&) {});
+        sockaddr_in tracker = {};
+        tracker.sin_family = AF_INET;
+        tracker.sin_port = htons(5000);
+        inet_pton(AF_INET, "127.0.0.1", &tracker.sin_addr);
+        uint8_t pkt[54];
+        size_t len = BuildPacket(pkt, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        UdpReceiverTestAccess::Deliver(rx, pkt, static_cast<int>(len), tracker, 2000000);
+        const int64_t first = rx.GetLastReceiveTimestamp();
+        len = BuildPacket(pkt, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0);
+        UdpReceiverTestAccess::Deliver(rx, pkt, static_cast<int>(len), tracker, 2000000);
+        float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+        Check(rx.GetRotation(yaw, pitch, roll) && NearEqual(yaw, 1.5f) && rx.GetLastReceiveTimestamp() > first,
+              "the second pose is published and the timestamp moves past the first's");
+        Check(rx.GetSnapshot().received_us == rx.GetLastReceiveTimestamp(), "and the snapshot carries the same time");
+    }
+
     // ---- UdpReceiver: a host that gives the port up is told why Start() did not bind ----
     std::cout << "UdpReceiver start failure tests:\n";
     {
