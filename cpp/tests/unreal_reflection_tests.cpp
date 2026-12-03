@@ -825,6 +825,34 @@ void TestSubobjectNamedLikeClassDefault() {
     }
 }
 
+// A second pair of offsets that reads "Class" off UClass's own header, as
+// Oblivion Remastered (GDK) gave in one start. Here Class's OuterPrivate (made
+// a non-pointer for the test) holds Class's name index in its high dword, so an
+// FName read at +0x24 spells "Class" too; NamePrivate is still +0x18, where the
+// objects carry distinct names. In a case-preserving build the DisplayIndex
+// after the ComparisonIndex reads "Class" as well; the ComparisonIndex is taken.
+void TestSecondClassNamePair() {
+    std::cout << "  -- a second pair of offsets reading Class\n";
+    for (const Generation* g : {&kUE427, &kUE5, &kCasePreserving}) {
+        World w(*g);
+        const std::uintptr_t cls = w.obj["Class"];
+        const std::uint32_t classIndex = w.arena.Or0<std::uint32_t>(cls + kHeaderName);
+        const std::size_t second = g->casePreserving ? kHeaderName + 4 : 0x24;
+        if (g->casePreserving) {
+            w.arena.Put<std::uint32_t>(cls + second, classIndex);
+        } else {
+            w.arena.Put<std::uint64_t>(cls + 0x20, (static_cast<std::uint64_t>(classIndex) << 32) | 0x1234u);
+            w.arena.Put<std::uint32_t>(cls + 0x28, 0);
+        }
+        const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
+        if (!r.found) std::cout << "     " << g->label << " stopped at " << StageName(r.reached) << ": " << r.why << "\n";
+        CHECK(r.reached != ReflectionStage::Header);
+        CHECK(r.partial.has_value() && r.partial->header.cls == kHeaderClass && r.partial->header.name == kHeaderName);
+        if (r.partial) CHECK(FNameToString(w.arena, r.partial->names, cls + second) == "Class");
+        if (g->casePreserving) CHECK(r.found.has_value());
+    }
+}
+
 // Loaded before the engine created Default__Actor: discovery stops at
 // ProcessEvent and says the object is not there yet, so the consumer asks again.
 void TestClassDefaultNotYetCreated() {
@@ -1259,6 +1287,7 @@ int RunUnrealReflectionTests() {
     TestObjectHeaderRefusals();
     TestClassDefaultOfClass();
     TestSubobjectNamedLikeClassDefault();
+    TestSecondClassNamePair();
     TestClassDefaultNotYetCreated();
     TestNativeFunctionsNotYetMade();
     TestNameMatches();

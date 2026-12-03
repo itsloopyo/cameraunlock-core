@@ -289,7 +289,7 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
     };
 
     std::vector<ObjectHeader> found;
-    std::uintptr_t meta = 0;
+    std::vector<std::uintptr_t> metas;
     for (std::size_t cls = 8; cls + 8 <= kHeaderSpan; cls += 8) {
         if (!clear(cls, 8)) continue;
         std::uintptr_t m = 0;
@@ -306,16 +306,48 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         for (std::size_t name = 8; name + fname <= kHeaderSpan; name += 4) {
             if (!clear(name, fname) || overlaps(name, fname, cls, 8)) continue;
             if (FNameToString(mem, objects.names, m + name) != "Class") continue;
+            // An FName opens with its ComparisonIndex: of two spans that overlap
+            // under one ClassPrivate, the lower is the name (a case-preserving
+            // build's DisplayIndex, 4 bytes on, can read "Class" too).
+            if (!found.empty() && found.back().cls == cls && overlaps(found.back().name, fname, name, fname)) continue;
             found.push_back({cls, name});
-            meta = m;
+            metas.push_back(m);
         }
     }
-    if (found.size() != 1) {
-        why = std::to_string(found.size()) + " pairs of UObject offsets hold a class whose class is itself and named "
-              "Class, behind every one of the first " + std::to_string(kHeaderSample) + " objects, not one";
+    // More than one pair can pass: Oblivion Remastered (GDK) gave two in one start
+    // and one in another (owner's logs, 2026-12-03). NamePrivate is the pair under
+    // which the sampled objects carry the most distinct names.
+    std::size_t pick = 0;
+    if (found.size() > 1) {
+        std::vector<std::size_t> distinct;
+        for (const ObjectHeader& f : found) {
+            std::unordered_set<std::string> names;
+            for (const std::uintptr_t obj : sample) {
+                std::string n = FNameToString(mem, objects.names, obj + f.name);
+                if (!n.empty()) names.insert(std::move(n));
+            }
+            distinct.push_back(names.size());
+        }
+        pick = static_cast<std::size_t>(std::max_element(distinct.begin(), distinct.end()) - distinct.begin());
+        if (std::count(distinct.begin(), distinct.end(), distinct[pick]) > 1) {
+            why = std::to_string(found.size()) + " pairs of UObject offsets hold a class whose class is itself and named "
+                  "Class, behind every one of the first " + std::to_string(kHeaderSample) +
+                  " objects, and the first objects read as many distinct names under more than one of them:";
+            for (const ObjectHeader& f : found) {
+                char each[48];
+                std::snprintf(each, sizeof each, " (ClassPrivate +0x%zx, NamePrivate +0x%zx)", f.cls, f.name);
+                why += each;
+            }
+            return std::nullopt;
+        }
+    }
+    if (found.empty()) {
+        why = "no pair of UObject offsets holds a class whose class is itself and named Class, behind every one of the first " +
+              std::to_string(kHeaderSample) + " objects";
         return std::nullopt;
     }
-    ObjectHeader h = found[0];
+    const std::uintptr_t meta = metas[pick];
+    ObjectHeader h = found[pick];
 
     std::vector<std::size_t> spots;
     for (std::size_t at = 8; at + 4 <= kHeaderSpan; at += 4)
