@@ -1,78 +1,97 @@
 # CameraUnlock Core
 
-A cross-platform head tracking library for games. Provides complete tracking data processing, aim decoupling, and UI compensation with implementations in C# (Unity/.NET) and C++ (native), and a Java binding to its C interface. Consumed as a git submodule by game head-tracking mod repos.
+The shared library behind itsloopyo's head tracking mods. It receives head pose
+data from an OpenTrack compatible tracker, turns it into camera movement, keeps
+the player's aim independent of where they look, and moves the crosshair to
+match. It comes in C# for Unity and other .NET games, and in C++ for native
+games. Hosts written in other languages use it through a C interface, and Java
+mods have a ready-made binding.
 
-## Features
+Each mod pulls this repo in as a git submodule. Besides the library, the repo
+holds what the mods share for building, packaging and installing: PowerShell
+modules, install scripts, CI workflows and the game detection data.
 
-- **OpenTrack Protocol Support** - UDP receiver for OpenTrack's 48-byte packet format
-- **Full Processing Pipeline** - Offset, deadzone, smoothing, and sensitivity (rotation and position)
-- **Aim Decoupling** - Separates aim direction from camera rotation for natural FPS gameplay
-- **UI Compensation** - Reticle positioning that accounts for head tracking offset
-- **Thread-Safe Design** - Background UDP receiver safe to poll from the game thread
-- **Broad Compatibility** - Supports .NET 3.5 through .NET Standard 2.0, Unity 2018+, IL2CPP (source-shared)
-- **Java** - The C interface for Java 25 or later, on `CameraUnlockCore.dll` or compiled to WebAssembly and carried in one jar with no native file
-- **Release Tooling** - PowerShell modules, install script templates, and a reusable CI workflow shared by every mod repo
+## What it does
 
-## Directory Structure
+- Receives OpenTrack's 48-byte UDP packets on a background thread, which the
+  game thread can read safely at any time.
+- Smooths the pose, with separate settings for a tracker on the same PC and one
+  on another device on the network, and interpolates between packets so the
+  camera moves at the game's frame rate rather than the tracker's.
+- Handles head position (leaning) as well as rotation, with travel limits.
+- Keeps aim separate from the camera, so looking around does not move the
+  crosshair off the target, and works out where the crosshair belongs on screen.
+- Reads and writes every converted mod's settings in one shared config format.
+- Supports .NET Framework 3.5 through .NET Standard 2.0, Unity's Mono runtime,
+  and IL2CPP games (as shared source).
+
+## Repository layout
 
 ```
 cameraunlock-core/
 ├── csharp/
 │   ├── src/
-│   │   ├── CameraUnlock.Core/                    # Core library (multi-target)
-│   │   ├── CameraUnlock.Core.Unity/              # Unity extensions
-│   │   ├── CameraUnlock.Core.Unity.BepInEx/      # BepInEx integration
-│   │   ├── CameraUnlock.Core.Unity.Harmony/      # Harmony IL patching utilities
-│   │   ├── CameraUnlock.Core.Tests/              # xUnit tests (net8.0)
-│   │   └── CameraUnlock.Core.Unity.Tests/        # xUnit tests for the Unity half (net8.0)
-│   ├── il2cpp/                                   # Source-shared helpers for IL2CPP mods (see its README.md)
+│   │   ├── CameraUnlock.Core/                   # The core library (multi-target)
+│   │   ├── CameraUnlock.Core.Unity/             # Unity helpers
+│   │   ├── CameraUnlock.Core.Unity.BepInEx/     # BepInEx helpers
+│   │   ├── CameraUnlock.Core.Unity.Harmony/     # Harmony patching helpers
+│   │   ├── CameraUnlock.Core.Tests/             # xUnit tests (net8.0)
+│   │   ├── CameraUnlock.Core.Unity.Tests/       # xUnit tests for the Unity helpers (net8.0)
+│   │   └── CameraUnlock.Core.FrameworkTests/    # The config code run on CLR 2 and 4 (net35, net472)
+│   ├── il2cpp/                                  # Shared source for IL2CPP mods (see its README.md)
+│   ├── stubs/                                   # Reference stubs for Unity and BepInEx
+│   ├── testing/                                 # Source a test project links in, not shipped
 │   └── CameraUnlock.Core.sln
 ├── cpp/
-│   ├── include/cameraunlock/                     # Public headers
-│   ├── src/                                      # Implementation
-│   ├── tests/                                    # C++ tests
+│   ├── include/cameraunlock/                    # Public headers
+│   ├── src/                                     # Implementation
+│   ├── tests/                                   # C++ tests
 │   └── CMakeLists.txt
 ├── java/
-│   ├── src/                                      # The binding to the C interface (DLL or WebAssembly module), its Win32 host, and the boot class and bytecode patcher of a Java agent mod
-│   ├── harness/                                  # The pipeline vectors' harness and the bench for the binding
-│   └── tests/                                    # Its tests
-├── powershell/                                   # 9 reusable .psm1 modules for mod release pipelines and tests
+│   ├── src/                                     # The Java binding, the Java agent boot class and the bytecode patcher
+│   ├── harness/                                 # Runs the pipeline test vectors and benchmarks through the binding
+│   └── tests/
+├── powershell/                                  # 11 .psm1 modules used by the mods' release scripts and tests
 ├── scripts/
-│   ├── templates/                                # install.cmd / uninstall.cmd templates copied into mod repos
-│   └── *.ps1, install-body-*.cmd                 # Game detection, packaging, release-note scripts
+│   ├── templates/                               # Files a new mod copies: install wrappers, CI steps, pixi tasks
+│   └── install-body-*.cmd, *.ps1, *.mjs         # Install bodies, game detection, packaging and checks
 ├── data/
-│   └── games.json                                # Game detection metadata (single source of truth)
-├── legal/                                        # Licence texts of what the mods, and core's jar, carry
+│   ├── games.json                               # Game detection data
+│   ├── config-schema.json                       # Every setting a mod's config file can name
+│   ├── keys.json                                # Key names for hotkey bindings
+│   ├── config-format.json                       # Which mods use the shared config format, and how
+│   └── fixtures/canonical-ini/                  # Byte-exact test files for the config format
+├── docs/                                        # The longer explanations, linked below
+├── legal/                                       # Licence texts of the third-party code the mods carry
+├── vendor/                                      # MinHook, REFramework's plugin headers, DXC's DXBC hash
 ├── .github/workflows/
-│   ├── check.yml                                 # Core's own build and tests (pixi run check)
-│   ├── release-mod.yml                           # The fleet's reusable release workflow (workflow_call)
-│   └── release-bepinex-mod.yml                   # Release of committed prebuilt DLLs (workflow_call)
-└── pixi.toml                                     # Build/test task definitions
+│   ├── check.yml                                # Core's own build and tests
+│   ├── release-mod.yml                          # The mods' shared release workflow
+│   └── release-bepinex-mod.yml                  # Release of committed prebuilt DLLs
+└── pixi.toml                                    # Build and test tasks
 ```
 
-## Core Components
+## The C# library
 
-### Data Structures
+### Data types
 
-| Type | Description |
-|------|-------------|
-| `TrackingPose` | Immutable struct: Yaw, Pitch, Roll + timestamp |
-| `PositionData` | Immutable struct: X, Y, Z head position + timestamp |
-| `Vec3` | 3D vector |
-| `Quat4` | Quaternion |
+| Type | What it is |
+|------|------------|
+| `TrackingPose` | Yaw, pitch and roll, with a timestamp |
+| `PositionData` | Head position X, Y and Z, with a timestamp |
+| `Vec3`, `Quat4` | Vector and quaternion |
 | `SensitivitySettings` | Per-axis multipliers and invert flags |
-| `DeadzoneSettings` | Per-axis deadzone values |
+| `DeadzoneSettings` | Per-axis deadzones |
 | `PositionSettings` | Position scaling and travel limits |
 
-### Protocol
+### Receiving
 
-**OpenTrackReceiver** - Thread-safe UDP receiver
 ```csharp
 var receiver = new OpenTrackReceiver();
 receiver.Start(port: 4242);
 
-// In game loop:
-var pose = receiver.GetLatestPose();
+// Each frame:
+TrackingPose pose = receiver.GetLatestPose();
 if (receiver.IsDataFresh())
 {
     // Apply tracking
@@ -81,155 +100,133 @@ if (receiver.IsDataFresh())
 
 ### Processing
 
-**TrackingProcessor** - Full processing pipeline
 ```csharp
 var processor = new TrackingProcessor();
-processor.Sensitivity = new SensitivitySettings(yaw: 1.0f, pitch: 0.8f, roll: 0.5f);
-processor.LocalSmoothing = 0.0f;    // same-machine (loopback) tracker
-processor.RemoteSmoothing = 0.15f;  // remote device on the network
-processor.IsRemoteConnection = receiver.IsRemoteConnection;  // fed each update
+processor.LocalSmoothing = 0.0f;    // tracker on the same PC
+processor.RemoteSmoothing = 0.15f;  // tracker on another device
 
-// In game loop:
-var processed = processor.Process(rawPose, deltaTime: Time.deltaTime);
+// Each frame:
+processor.IsRemoteConnection = receiver.IsRemoteConnection;
+TrackingPose processed = processor.Process(pose, deltaTime: Time.deltaTime);
 ```
 
-**PositionProcessor** / **PositionInterpolator** provide the same pipeline for
-positional tracking, and **PoseInterpolator** interpolates between UDP packets
-for frame-rate independent smoothness.
+`TrackingProcessor.Process` does four things in order:
 
-### Aim Decoupling
+1. Converts the pose to a quaternion and applies the centre offset. The offset is
+   zero unless a mod calls `Recenter`, and new mods do not: the tracker app owns
+   the centre.
+2. Applies the per-axis deadzone.
+3. Smooths each axis separately. This is deliberate: smoothing the quaternion as
+   a whole (SLERP) produces roll the player never made.
+4. Applies the per-axis sensitivity.
 
-**AimDecoupler** - Computes aim direction independent of camera rotation
+The tracker app shapes the pose (its own curves, deadzones and sensitivity), so
+mods leave the deadzone and sensitivity at their defaults and do not offer them
+to the player. Both stay in the API so older mods still compile.
+
+`PositionProcessor` and `PositionInterpolator` do the same for head position.
+`PoseInterpolator` fills in the frames between packets.
+
+### Aim
+
 ```csharp
-// Camera rotates with head tracking, but aim stays stable
-var aimDirection = AimDecoupler.ComputeAimDirectionLocal(trackingRotation);
+// The camera turns with the head; the aim does not.
+Vec3 aimDirection = AimDecoupler.ComputeAimDirectionLocal(trackingRotation);
 ```
 
-### Higher-Level Components
+### Larger pieces
 
-| Type | Description |
-|------|-------------|
-| `HeadTrackingSession` | Per-frame pipeline (receiver → interpolators → processors) with tracking-loss hold and mode cycling |
-| `MultiPlayerTrackingManager` | One `HeadTrackingSession` per local player, each with its own UDP port (split-screen multiplayer) |
-| `StaticHeadTrackingCore` | Static receiver + processor core that survives Unity lifecycle events |
-| `CenterOffsetManager` | Recentering state |
-| `AxisTransform` (`MappingConfig`, `MappingPreset`, `SensitivityCurve`) | Axis remapping and non-linear sensitivity curves |
-| `Config.Profiles` (`ProfileManager`, `ProfileSerializer`) | Named configuration profiles |
-| `HotkeyHandler` | Framework-agnostic hotkey dispatch |
-| `PerformanceMonitor` | Per-frame processing statistics |
+| Type | What it does |
+|------|--------------|
+| `HeadTrackingSession` | Runs the whole per-frame pipeline: receiver, interpolators and processors, plus holding the last pose when tracking drops out and cycling tracking modes |
+| `MultiPlayerTrackingManager` | One session per local player, each on its own UDP port, for split screen |
+| `StaticHeadTrackingCore` | A static receiver and processor that survives Unity scene changes |
+| `CenterOffsetManager` | The centre offset. Kept for older mods; new code does not recentre |
+| `MappingConfig`, `MappingPreset`, `SensitivityCurve` | Axis remapping and response curves |
+| `ProfileManager`, `ProfileSerializer` | Named config profiles |
+| `HotkeyHandler` | Hotkey dispatch that does not depend on a game framework |
+| `PerformanceMonitor` | Per-frame timing statistics |
 
-## Processing Pipeline
+### Maths helpers
 
-```
-Raw UDP Packet (48 bytes)
-    │
-    ▼
-OpenTrackReceiver (thread-safe parsing)
-    │
-    ▼
-TrackingProcessor Pipeline:
-    1. Convert to quaternion, subtract center offset (recentering)
-    2. Apply per-axis deadzone (ignore small movements)
-    3. Apply per-axis Euler smoothing (exponential moving average;
-       deliberately not quaternion SLERP, which causes phantom roll)
-    4. Apply per-axis sensitivity
-    │
-    ▼
-Processed TrackingPose → Game patches
-```
+| Class | Functions |
+|-------|-----------|
+| `MathUtils` | Clamp, Clamp01, Lerp |
+| `QuaternionUtils` | FromYawPitchRoll, Multiply, Slerp, Normalize, Inverse |
+| `AngleUtils` | NormalizeAngle, ShortestAngleDelta, ToRadians, ToDegrees |
+| `SmoothingUtils` | GetEffectiveSmoothing (picks the local or remote setting), Smooth |
+| `DeadzoneUtils` | Apply |
 
-Mods that cannot link this library and reimplement the pipeline instead (CET Lua,
-UE4SS Lua, Rust ASI, Python) do not receive fixes made here. The invariants such
-a port has to reproduce, each with a check that fails on the wrong
-implementation, are in [docs/porting-the-pipeline.md](docs/porting-the-pipeline.md).
-An audit of four independent ports found three had made the same angle-handling
-mistake, which is why that document exists.
-
-A host that can load a DLL does not need a port. `CameraUnlockCore.dll` is this library's
-pipeline, config owner, hotkey poller and file log behind plain C functions, for a Java,
-Lua, Python or Rust host: [docs/c-interface.md](docs/c-interface.md).
-
-For a Java host the binding to it is here too, `java/src/com/cameraunlock/core/CameraUnlock.java`,
-with the boot class a Java agent mod is started through and the bytecode patcher it writes game
-classes with (`com.cameraunlock.core.bytecode.Patch`, Java 25). The same binding runs on the C interface
-compiled to WebAssembly and carried as JVM classes in one jar with no native file, for a host that
-cannot ship a DLL ([docs/core-jar.md](docs/core-jar.md)). A mod builds that jar from the submodule:
-[docs/java-agent-mod.md](docs/java-agent-mod.md).
-
-A port that reads or writes a mod's config file follows the canonical config format in
-[docs/canonical-config.md](docs/canonical-config.md), and runs the byte fixtures in
-`data/fixtures/canonical-ini/` that core's C++ and C# suites run.
-
-## Unity Integration
+## Unity helpers
 
 ### AimDecouplingState
 
-Singleton managing aim decoupling state:
+One shared instance holding the aim state:
+
 ```csharp
-// Update with current tracking
 AimDecouplingState.Instance.UpdateTracking(trackingQuaternion, trackingEuler);
 
-// Get decoupled aim direction for a camera
-var aimDir = AimDecouplingState.Instance.GetAimDirection(camera);
-
-// Get screen offset for UI positioning
-var offset = AimDecouplingState.Instance.GetScreenOffset(camera);
+Vector3 aimDir = AimDecouplingState.Instance.GetAimDirection(camera);
+Vector2 offset = AimDecouplingState.Instance.GetScreenOffset(camera);  // for moving the crosshair
 ```
 
 ### BaseRotationTracker
 
-Separates game rotation from head tracking:
+Keeps the rotation the game wants apart from the head tracking added on top:
+
 ```csharp
 var tracker = new BaseRotationTracker();
 
-// In camera patch:
+// In the camera patch:
 tracker.Update(cameraTransform, gameWantedRotation, headTrackingRotation);
-var baseRotation = tracker.BaseRotation;       // Game's intended rotation (world space)
-var combined = tracker.CombinedRotation;       // What the camera actually shows
+Quaternion baseRotation = tracker.BaseRotation;      // what the game wants, in world space
+Quaternion combined = tracker.CombinedRotation;      // what the camera shows
 ```
 
 ### SelfHealingModBase
 
-MonoBehaviour that survives scene changes:
+A MonoBehaviour that recreates itself if a scene change destroys it:
+
 ```csharp
 public class MyMod : SelfHealingModBase
 {
     protected override void Initialize()
     {
-        // Setup code
+        // Setup
     }
 }
 
-// Create it once:
 SelfHealingModBase.CreateMod<MyMod>();
 ```
 
-### Other Unity Components
+### Everything else
 
 | Area | Types |
 |------|-------|
 | Tracking | `ViewMatrixModifier`, `ViewMatrixTrackingController`, `TrackingLossHandler`, `CameraLifecycleManager`, `CameraRotationComposer`, `PositionApplicator` |
-| Rendering / UI | `IMGUIReticle`, `RenderPipelineHelper`, `NotificationUI`, `StatusIndicatorUI`, `CanvasCompensation`, `UIElementOffsetController` |
+| Rendering and UI | `IMGUIReticle`, `RenderPipelineHelper`, `NotificationUI`, `StatusIndicatorUI`, `CanvasCompensation`, `UIElementOffsetController` |
 | Input | `UnityHotkeyHandler`, `ChordHotkeys` |
 | Utilities | `PerFrameCache`, `CrosshairUtility`, `GameUIFinder`, `FramerateHelper` |
 
-### IL2CPP Games
+### IL2CPP games
 
-IL2CPP mods (BepInEx 6 + Il2CppInterop) cannot reference the `CameraUnlock.Core.Unity*`
-DLLs. Unity-coupled helpers are shared as **source** instead via
-`csharp/il2cpp/CameraUnlock.Core.Unity.Il2Cpp.props` - see
+An IL2CPP mod (BepInEx 6 with Il2CppInterop) cannot reference the
+`CameraUnlock.Core.Unity*` DLLs, so it compiles the Unity helpers from source
+through `csharp/il2cpp/CameraUnlock.Core.Unity.Il2Cpp.props`. See
 [csharp/il2cpp/README.md](csharp/il2cpp/README.md).
 
 ## Configuration
 
-A mod converted to the canonical config format reads and writes its settings file through
-`ConfigOwner` with a config table, which `HeadTrackingConfigTable` builds over core's config types.
-The format, the owner, the conversion of older files and the tooling are in
+Mods are moving to one shared config format: a `CameraUnlock.ini` per game, and
+a `Defaults.ini` per user that holds the settings shared by every game. A
+converted mod reads and writes its file through `ConfigOwner`, with a table that
+`HeadTrackingConfigTable` builds over core's config types. The format, the owner,
+how an older mod's file is imported, and the tools that check it are all in
 [docs/canonical-config.md](docs/canonical-config.md).
-`HeadTrackingConfigData`, the type `HeadTrackingConfigTable` binds in C#, implements the interface
-below, which `StaticHeadTrackingCore.Initialize` takes.
 
-Implement `IHeadTrackingConfig`:
+`StaticHeadTrackingCore.Initialize` takes an `IHeadTrackingConfig`, which
+`HeadTrackingConfigData` implements:
+
 ```csharp
 public interface IHeadTrackingConfig
 {
@@ -238,7 +235,7 @@ public interface IHeadTrackingConfig
     SensitivitySettings Sensitivity { get; }
     string RecenterKeyName { get; }
     string ToggleKeyName { get; }
-    bool AimDecouplingEnabled { get; }  // deprecated: aim is always decoupled, so no mod reads it
+    bool AimDecouplingEnabled { get; }  // deprecated: aim is always decoupled
     bool ShowDecoupledReticle { get; }
     float[] ReticleColorRgba { get; }
     float LocalSmoothing { get; }
@@ -246,110 +243,125 @@ public interface IHeadTrackingConfig
 }
 ```
 
-BepInEx integration available via `CameraUnlock.Core.Unity.BepInEx`.
+## The C++ library
 
-## C++ Library
+A static library, `cameraunlock`, built with CMake 3.20 or later in C++17. It
+has the same pipeline as the C# library, plus the tools for modding native games
+from inside the game's process.
 
-A CMake static library `cameraunlock` (C++17, CMake 3.20+) mirroring the C# core
-plus native-only modules for in-process game modding.
+| Folder | What is in it |
+|--------|---------------|
+| `data/`, `math/`, `processing/`, `protocol/` | The pipeline: pose types, vector and quaternion maths, deadzone and smoothing, the OpenTrack receiver (threaded and polling) |
+| `tracking/` | `HeadTrackingSession`, which runs the pipeline each frame, and the tracking modes |
+| `config/` | The shared config format: reader, editor, checked writer, config tables, the config owner, and the import of older files |
+| `input/` | Hotkey polling, key bindings, chords, deferred actions |
+| `ads/` | Aiming down sights: the fade in and out, the aim modes, and handing the lean over to the weapon |
+| `camera/` | The lean collision clamp, field of view and zoom, view model handling, head bones |
+| `effects/` | A carried light that turns with the head |
+| `rendering/` | Aim and crosshair projection, aim markers and overlays for DirectX 9, 11 and 12, HUD maths |
+| `graphics/` | DXBC shader hashing |
+| `memory/` | Pattern scanning, PE image and RTTI inspection, guarded memory reads, x64 code analysis |
+| `gating/` | Whether the game world is running or paused, read from the game's clock |
+| `time/` | The high-resolution clock and the frame clock |
+| `os/` | Window, module path and Win32 helpers |
+| `logging/`, `diagnostics/` | The file log and the crash handler |
+| `dev/` | Test input for running a mod in the background ([docs/isolated-input.md](docs/isolated-input.md)) |
+| `c/` | The C interface ([docs/c-interface.md](docs/c-interface.md)) |
+| `hooks/` | Function hooking (optional) |
+| `discovery/` | Finding the camera at run time (optional) |
+| `unreal/` | Unreal Engine helpers: object and name lookup, reflection, UMG crosshairs (optional) |
+| `re_engine/` | RE Engine support without REFramework (optional) |
+| `reframework/` | RE Engine support through REFramework (optional) |
 
-| Module | Contents |
-|--------|----------|
-| `data/`, `math/`, `processing/`, `protocol/` | Same pipeline as C#: tracking pose, vec/quat math, deadzone/smoothing, OpenTrack UDP receiver (threaded and polling variants) |
-| `config/` | INI file reader |
-| `input/` | Hotkey polling, chord hotkeys, deferred actions |
-| `logging/`, `diagnostics/` | File logging, crash handler |
-| `memory/` | Pattern scanner, PE fingerprinting, RTTI/vtable inspection |
-| `rendering/` | Crosshair/aim projection, DX11/DX12 overlays, GUI marker compensation |
-| `time/` | QPC clock, frame clock |
-| `tracking/` | `HeadTrackingSession` - full session orchestration |
-| `hooks/` | Function hooking (optional module) |
-| `discovery/` | Camera address discovery via float classification (optional module) |
-| `unreal/` | Unreal Engine runtime helpers: UE5 LWC math, GUObjectArray/FName reflection (optional module) |
-| `re_engine/` | RE Engine runtime without REFramework: script VM, stage list and transform matrix discovery, executable scans and guarded reads (optional module) |
-| `reframework/` | RE Engine (REFramework) utilities: camera chain, TDB inspection, game state probing (optional module) |
+The optional parts are off by default:
 
-Optional modules (all `OFF` by default):
-
-| CMake option | Target | Requires |
-|--------------|--------|----------|
-| `CAMERAUNLOCK_BUILD_HOOKS` | `cameraunlock_hooks` | A consumer's `minhook` target, else the vendored `vendor/minhook` |
+| CMake option | Target | Needs |
+|--------------|--------|-------|
+| `CAMERAUNLOCK_BUILD_HOOKS` | `cameraunlock_hooks` | The mod's own `minhook` target, or the copy in `vendor/minhook` |
 | `CAMERAUNLOCK_BUILD_DISCOVERY` | `cameraunlock_discovery` | `CAMERAUNLOCK_BUILD_HOOKS=ON` |
 | `CAMERAUNLOCK_BUILD_UNREAL` | `cameraunlock_unreal` | Windows |
-| `CAMERAUNLOCK_BUILD_RE_ENGINE` | `cameraunlock_re_engine`, `cameraunlock_re_engine_game` (`Game()` as the process's own executable) | Windows x64; `CAMERAUNLOCK_BUILD_HOOKS=ON` |
-| `CAMERAUNLOCK_BUILD_REFRAMEWORK` | `cameraunlock_reframework` | C++20; a consumer's REFramework headers, else the vendored `vendor/reframework` |
+| `CAMERAUNLOCK_BUILD_RE_ENGINE` | `cameraunlock_re_engine`, `cameraunlock_re_engine_game` | Windows x64 and `CAMERAUNLOCK_BUILD_HOOKS=ON` |
+| `CAMERAUNLOCK_BUILD_REFRAMEWORK` | `cameraunlock_reframework` | C++20, and the mod's own REFramework headers or the copy in `vendor/reframework` |
+| `CAMERAUNLOCK_BUILD_C` | `cameraunlock_c` (`CameraUnlockCore.dll`) | Windows |
 
-Tests build by default (`CAMERAUNLOCK_BUILD_TESTS=ON`) into `cameraunlock_tests`.
+The tests build by default (`CAMERAUNLOCK_BUILD_TESTS=ON`) into `cameraunlock_tests`.
 
-### Forcing a known camera vfunc
+### Pinning a known camera function
 
-`CameraDiscovery` normally picks the per-frame camera update by call-count heuristic:
-during the probe window it ranks each hooked vfunc by how close its call count sits to a
-per-frame rate. That is non-deterministic when the real camera update has not begun firing
-inside the window (a probe that lands on a load-in), and it can latch onto a high-frequency
-getter instead, so the mod "never starts" on that launch.
+`CameraDiscovery` normally guesses which virtual function is the per-frame
+camera update by counting calls while it probes, and picking the one called
+closest to once a frame. That guess can go wrong: if the probe happens during a
+loading screen, the real update has not started yet, and the probe can latch on
+to a getter that is called far more often. The mod then never starts on that
+launch.
 
-When the correct index is already known from reversing, pin it:
+If you already know the right index, pin it:
 
 ```cpp
 cameraunlock::discovery::DiscoveryConfig config;
 config.candidate_names = {"CCustomCamera", "CCamera"};
-config.forced_vfunc_index = 2;  // default -1 = auto-discover, unchanged behaviour
+config.forced_vfunc_index = 2;  // the default, -1, means find it automatically
 ```
 
-The index applies to the first (most-specific) candidate only. Probing still runs, so the
-instance pointer is captured as usual, and the slot is committed only once it is being
-called at a per-frame *rate* rather than having merely accumulated calls. That wait is not
-bounded by `probe_frames` (a long load-in must not hand the choice back to the heuristic)
-and logs a line every ~5s while it waits. An index that does not exist on the class actually
-found is reported as an error once and then ignored, leaving auto-discovery to run; it is
-not reported as discovery failure, which consumers treat as transient and retry on.
+The index applies only to the first candidate name. Probing still runs, so the
+camera instance is captured as usual, and the pinned function is only used once
+it is actually being called about once a frame. That wait has no time limit,
+because a long loading screen must not hand the choice back to the guesswork,
+and it logs a line about every five seconds. An index the class does not have is
+logged as an error once and then ignored, and automatic discovery carries on.
 
-The decision itself lives in `discovery/probe_selection.h` as a free function,
-`SelectProbeSlot`, with no MinHook or live-process dependency, so both paths are unit
-tested. It is built into the base `cameraunlock` library, not the optional discovery module.
+The choice is made by `SelectProbeSlot` in `discovery/probe_selection.h`, which
+has no hooks or live process behind it and so is unit tested. It is part of the
+base `cameraunlock` library, not the optional discovery module.
+
+## Other languages
+
+A mod that can load a DLL does not need its own copy of the pipeline.
+`CameraUnlockCore.dll` exposes the pipeline, the config owner, the hotkey poller
+and the file log as plain C functions, for a host written in Java, Lua, Python,
+Rust or anything else that can call C: [docs/c-interface.md](docs/c-interface.md).
+
+Java mods have a binding to it in
+`java/src/com/cameraunlock/core/CameraUnlock.java`, for Java 25 or later. The
+same binding can also run the C interface compiled to WebAssembly and carried as
+JVM classes, so a mod ships one jar and no native file
+([docs/core-jar.md](docs/core-jar.md)). Java agent mods also get a boot class and
+a bytecode patcher for game methods (`com.cameraunlock.core.bytecode.Patch`).
+How a mod builds the jar is in [docs/java-agent-mod.md](docs/java-agent-mod.md).
+
+A mod that cannot load a DLL at all has to carry its own port of the pipeline,
+and does not get fixes made here. What such a port has to get right, each point
+with a test that catches it, is in
+[docs/porting-the-pipeline.md](docs/porting-the-pipeline.md). That document was
+written after an audit of four ports found three had made the same mistake with
+angles. A port that reads or writes a mod's config file follows
+[docs/canonical-config.md](docs/canonical-config.md) and runs the test files in
+`data/fixtures/canonical-ini/`.
 
 ## Building
 
-### With pixi (recommended)
+Everything goes through [pixi](https://pixi.sh):
 
 ```bash
-pixi run build          # dotnet build csharp -c Release
-pixi run test           # the whole suite but test-linux-probe: check, test-powershell, test-framework-net35 and test-isolated-input-host
-pixi run check          # what CI runs: the node gates, vectors, C#, C++, Java and the install bodies
-pixi run test-csharp    # dotnet test csharp
-pixi run pack           # dotnet pack to dist/
-pixi run test-powershell # the powershell/ modules, conformance checks and install bodies (Windows only)
-pixi run build-wasm     # the C interface as WebAssembly modules and JVM classes, under cpp/build-wasm (Windows only)
-pixi run test-java      # java/: the binding on the DLL and on the module, the boot class and the patcher (Windows only)
-pixi run vectors-java   # the pipeline vectors through the binding, on both (Windows only)
-pixi run bench-java     # what a load, a frame and a save cost on each (Windows only)
+pixi run build            # build the C# solution (Release)
+pixi run check            # what CI runs: the data checks, the pipeline vectors, C#, C++, Java and the install scripts
+pixi run test             # check, plus the PowerShell tests, the CLR 2 config tests and the in-game test harness checks
+pixi run test-csharp      # the C# tests only
+pixi run pack             # build NuGet packages into dist/
+pixi run test-powershell  # the PowerShell modules, conformance checks and install scripts (Windows only)
+pixi run build-wasm       # the C interface as WebAssembly and JVM classes (Windows only)
+pixi run test-java        # the Java binding on the DLL and on WebAssembly (Windows only)
+pixi run vectors-java     # the pipeline test vectors through the Java binding
+pixi run bench-java       # what a load, a frame and a save cost through the Java binding
+pixi run test-linux-probe # the config owners under Wine and Mono in Linux containers (needs Docker)
 ```
 
-### C# (.NET)
+To build without pixi:
 
 ```bash
 cd csharp
 dotnet build CameraUnlock.Core.sln
 ```
-
-The Unity-coupled projects compile against Unity reference DLLs. A consuming mod
-repo provides its own by setting `UnityEnginePath` (usually in a
-`Directory.Build.props`), and gets its game's real assemblies. With no
-`UnityEnginePath`, the projects build against the reference stubs in
-`csharp/stubs/`, so this repo builds from a clean checkout with no game and no
-sibling mod repo installed.
-
-`csharp/stubs/UnityStubs.cs` and `UnityUIStubs.cs` are the canonical stub sources
-for the whole fleet; `csharp/stubs/build-unity-stubs.ps1` compiles them into a
-mod's `libs/` directory. Which assembly a type lands in is part of the contract -
-the file's header explains why - so add a type there rather than in a mod.
-
-`CameraUnlock.Core.Unity.BepInEx` still resolves `BepInEx.dll` from a sibling
-`valheim-headtracking` checkout when no `BepInExPath` is given; this repo vendors
-no BepInEx.
-
-### C++ (CMake)
 
 ```bash
 cd cpp
@@ -358,121 +370,128 @@ cmake --build build
 ctest --test-dir build
 ```
 
-## Target Framework Compatibility
+The repo builds from a clean clone with no game installed. The Unity and BepInEx
+projects compile against the reference stubs in `csharp/stubs/` unless you pass
+`-p:UnityEnginePath=...` or `-p:BepInExPath=...` to check against a real
+install. `csharp/stubs/UnityStubs.cs` and `UnityUIStubs.cs` are the stubs every
+mod builds against too (`csharp/stubs/build-unity-stubs.ps1` compiles them into
+a mod's `libs/` folder). Which assembly each type sits in matters, and the file's
+header explains why, so add a missing type there rather than in a mod.
+
+## Target frameworks
 
 | Project | Targets | Notes |
 |---------|---------|-------|
-| CameraUnlock.Core | net35, net40, net472, net48, netstandard2.0 | Conditional compilation for framework differences |
-| CameraUnlock.Core.Unity | net35, net472, net48 | Unity 2018+ Mono compatibility |
-| CameraUnlock.Core.Unity.BepInEx | net472, net48 | BepInEx requires .NET 4.x |
-| CameraUnlock.Core.Unity.Harmony | net35, net472, net48 | Harmony IL patching (via Lib.Harmony 2.2.2) |
-| CameraUnlock.Core.Tests | net8.0 | A passing test here does not prove Unity Mono compatibility - build the full solution |
-| CameraUnlock.Core.Unity.Tests | net8.0 | Compiles the Unity classes under test from source against its OWN `UnityStubs.cs` - a working fake with real maths, not the reference stubs in `csharp/stubs/`; the shipped UnityEngine assemblies cannot be loaded in a test host |
+| CameraUnlock.Core | net35, net40, net472, net48, netstandard2.0 | |
+| CameraUnlock.Core.Unity | net35, net472, net48 | Unity's Mono runtime |
+| CameraUnlock.Core.Unity.BepInEx | net472, net48 | |
+| CameraUnlock.Core.Unity.Harmony | net35, net472, net48 | Uses Lib.Harmony 2.2.2 |
+| CameraUnlock.Core.Tests | net8.0 | A pass here does not prove the code works on Unity's Mono. Build the whole solution too |
+| CameraUnlock.Core.Unity.Tests | net8.0 | Compiles the Unity helpers from source against its own `UnityStubs.cs`, a working fake with real maths, because the real Unity assemblies will not load in a test process |
+| CameraUnlock.Core.FrameworkTests | net35, net472 | Runs the config code on the old .NET runtimes |
 
-### Framework Notes
+net35, net40 and net472 are limited to C# 7.3. net48 and netstandard2.0 use C# 9
+with nullable reference types. net35 is for older Unity games such as Return of
+the Obra Dinn.
 
-- **net35** - Old Unity games (e.g., Return of the Obra Dinn)
-- **net472** - Unity Mono with C# 7.3 language features
-- **net48** - Modern C# 9.0 features
-- **netstandard2.0** - .NET Core compatible
+## PowerShell modules
 
-## Math Utilities
+In `powershell/`, imported by the mods' `release.ps1`, `update-deps.ps1` and
+test scripts:
 
-| Component | Functions |
-|-----------|-----------|
-| `MathUtils` | Clamp, Clamp01, Lerp |
-| `QuaternionUtils` | FromYawPitchRoll, Multiply, Slerp, Normalize, Inverse |
-| `AngleUtils` | NormalizeAngle, ShortestAngleDelta, ToRadians, ToDegrees |
-| `SmoothingUtils` | GetEffectiveSmoothing (selects local vs remote by connection), Smooth (exponential MA) |
-| `DeadzoneUtils` | Apply (axial deadzone with smooth activation) |
+| Module | What it does |
+|--------|--------------|
+| `AssemblyPatching.psm1` | Patches game assemblies with Mono.Cecil (`Invoke-HeadTrackingPatch`, `New-ScreenCenterPatcher`) |
+| `DevDeploy.psm1` | Installs a dev build into the game, per loader (`Invoke-DevDeployBepInEx`, `-Cecil`, `-MelonLoader`, `-ASILoader`, `-REFramework`, `-Shim`, `-JavaAgent`) |
+| `DifferentialGate.psm1` | Runs the config import's differential test unless its last pass still holds (`Invoke-ConfigDifferential`) |
+| `FileHash.psm1` | SHA-256 of a file that works under Windows PowerShell 5.1 started from pwsh (`Get-FileSha256`) |
+| `GamePathDetection.psm1` | Finds a game's install across Steam, GOG, Epic, Ubisoft, Xbox and the registry (`Find-GamePath`, `Get-GameConfig`) |
+| `HeadstartCatalog.psm1` | Publishes a mod's Headstart package pin to the package catalog |
+| `IsolatedGameTest.psm1` | Runs a game in the background for in-game tests, with its own input (`Start-IsolatedGame`, `Invoke-GameInput`, `Stop-IsolatedGame`) |
+| `ModDeployment.psm1` | Copies mod files, with backups and checks (`Copy-ModFiles`, `Test-ModDeployment`) |
+| `ModLoaderSetup.psm1` | Installs mod loaders and updates the vendored copies (`Install-BepInEx`, `Update-VendoredLoader`) |
+| `NightlyRelease.psm1` | Publishes the rolling dev pre-release on GitHub (`Publish-NightlyBuild`) |
+| `ReleaseWorkflow.psm1` | Versions, changelogs, tags and the core submodule (`Get-CsprojVersion`, `New-ChangelogFromCommits`, `Update-CameraUnlockCoreToRemoteTip`) |
 
-## PowerShell Modules
+## Install scripts
 
-Located in `powershell/`, imported by every mod repo's `release.ps1` / `update-deps.ps1`:
+Each mod's `install.cmd` and `uninstall.cmd` are thin wrappers: a block of
+settings for that mod, then a call into one of the shared bodies in `scripts/`
+(`install-body-asi.cmd`, `-beamng`, `-bepinex`, `-cecil`, `-javaagent`,
+`-melonloader`, `-reframework`, `-shim`, `-shim-forwarder`, `-ue4ss`, `-xnvse`,
+and `uninstall-body.cmd`). The wrappers a new mod starts from are in
+`scripts/templates/`. A fix to a body reaches every mod at its next core update.
 
-| Module | Purpose |
-|--------|---------|
-| `AssemblyPatching.psm1` | Mono.Cecil IL patching (`Invoke-HeadTrackingPatch`, `New-ScreenCenterPatcher`) |
-| `DevDeploy.psm1` | Local dev-deploy pipelines per loader (`Invoke-DevDeployBepInEx`, `-Cecil`, `-MelonLoader`, `-ASILoader`, `-REFramework`, `-Shim`, `-JavaAgent`) |
-| `DifferentialGate.psm1` | The config differential's provenance check (`Invoke-ConfigDifferential`) |
-| `GamePathDetection.psm1` | Game install detection across Steam/GOG/Epic/Ubisoft/Xbox/registry (`Find-GamePath`, `Get-GameConfig`) |
-| `IsolatedGameTest.psm1` | Background in-game tests with isolated input (`Start-IsolatedGame`, `Invoke-GameInput`, `Stop-IsolatedGame`) |
-| `ModDeployment.psm1` | Mod file deployment, backups, verification (`Copy-ModFiles`, `Test-ModDeployment`) |
-| `ModLoaderSetup.psm1` | BepInEx/MelonLoader/UE4SS install and vendored loader update (`Install-BepInEx`, `Update-VendoredLoader`) |
-| `NightlyRelease.psm1` | Rolling GitHub pre-release publishing for dev builds, with the Nexus and Steam Workshop ZIPs where a mod makes them (`Publish-NightlyBuild`) |
-| `ReleaseWorkflow.psm1` | Release automation: versioning, changelog, tagging, submodule sync (`Get-CsprojVersion`, `New-ChangelogFromCommits`, `Update-CameraUnlockCoreToRemoteTip`) |
+Other scripts the install and release steps use:
 
-## Install Scripts & Templates
+- `find-game.ps1` connects `install.cmd` to `GamePathDetection.psm1`, and asks
+  for the game folder when it cannot find one and `/y` was not passed.
+- `restore-kept-configs.ps1` puts back config files an interrupted uninstall
+  moved aside.
+- `package-bepinex-mod.ps1` builds a BepInEx mod's release ZIP.
+- `check-loader-arch.ps1` checks that a loader DLL already in the game is the
+  architecture (x86 or x64) the install expects.
+- `generate-release-notes.ps1` writes release notes from the git history.
 
-`scripts/templates/` is the source of truth for every mod repo's `install.cmd` /
-`uninstall.cmd` (plus per-loader variants: ASI, Cecil, MelonLoader, REFramework,
-shim, UE4SS, and the Java agent, which has no loader). Templates are copied verbatim into mod repos; only the CONFIG BLOCK
-differs per mod. Supporting scripts:
+Mod loaders are committed to each mod under `vendor/` and installed from there.
+`pixi run update-deps` is how a developer refreshes them, and it will not take a
+GitHub release less than 14 days old (`Invoke-FetchLatestLoader -MinimumAgeDays`),
+so a compromised upstream release has time to be noticed first. The one exception
+is xNVSE, which has no licence and so cannot be bundled:
+`install-body-xnvse.cmd` downloads the exact file the mod names and refuses it
+unless its SHA-256 matches.
 
-- `find-game.ps1` - bridges `install.cmd` to `GamePathDetection.psm1`, and asks
-  for the folder when detection finds nothing and the caller did not pass `/y`
-- `package-bepinex-mod.ps1` - builds the installer ZIP for releases
-- `check-loader-arch.ps1` - detects x86/x64 loader mismatches
-- `generate-release-notes.ps1` - changelog from git history
+## Game detection data
 
-Install scripts never reach the network: vendored loaders committed under each
-mod's `vendor/` directory are the install-time source of truth. The only path
-that does reach the network is `pixi run update-deps`, and it will not take a
-GitHub release that has been public for less than 14 days
-(`Invoke-FetchLatestLoader -MinimumAgeDays`), so a compromised upstream publish
-has a window to be caught before it can be vendored.
+`data/games.json` maps each game id to what is needed to find the game: its
+display name, an environment variable that overrides the search, the path of
+its executable, store lookups (Steam, GOG, Epic, Ubisoft, Xbox, registry), and
+for Cecil-patched mods the game's data folder. `GamePathDetection.psm1` and
+`find-game.ps1` read it.
 
-## Game Detection Metadata
+## CI workflows
 
-`data/games.json` (schema v1) maps game ids to detection metadata: `display_name`,
-`env_var`, `executable_relpath`, Steam/GOG/Epic/Ubisoft/Xbox/registry lookup keys,
-and an optional `data_folder` for Cecil-patched mods. Consumed by
-`GamePathDetection.psm1` and `find-game.ps1` in every mod repo.
+`.github/workflows/release-mod.yml` is the release workflow every mod calls from
+its own tag-triggered `release.yml`, pinned to a core commit. It checks the tag
+against the mod's version, runs `pixi run package`, runs
+`pixi run test-differential` where the mod has `tests/config_differential`, and
+publishes the GitHub release with the installer ZIP, plus the Nexus and Steam
+Workshop ZIPs if the package step made them. A mod that builds core's jar sets
+`wasm-toolchain: true` so the WebAssembly toolchain is cached between runs.
 
-## Reusable CI Workflows
-
-`.github/workflows/release-mod.yml` is the fleet's release workflow, called via
-`workflow_call` from each mod's tag-triggered `release.yml` and pinned to a core commit SHA.
-It checks the tag against the version source, runs `pixi run package`, runs
-`pixi run test-differential` where the repo has `tests/config_differential`, and publishes
-the GitHub release with the installer ZIP, and the Nexus and Steam Workshop ZIPs where the
-package task writes them (`release/*-nexus.zip`, `release/*-workshop.zip`). A mod whose
-package builds core's jar sets `wasm-toolchain: true` to cache the WebAssembly toolchain
-between runs.
-
-`.github/workflows/release-bepinex-mod.yml` packages committed prebuilt DLLs for a mod
-whose build cannot run on a CI runner, and compiles and tests nothing. No new mod calls it.
+`.github/workflows/release-bepinex-mod.yml` packages prebuilt DLLs that are
+committed to the repo, for a mod whose build cannot run on a CI runner. It
+builds and tests nothing, and new mods do not use it.
 
 ## Dependencies
 
-### C# NuGet
-- Lib.Harmony 2.2.2 (CameraUnlock.Core.Unity.Harmony only)
-- xUnit 2.4.2 (testing only)
-- Microsoft.NET.Test.Sdk 17.6.0 (testing only)
+C# (NuGet):
+- Lib.Harmony 2.2.2, for CameraUnlock.Core.Unity.Harmony only
+- xUnit 2.9.3 and Microsoft.NET.Test.Sdk 17.14.1, for the tests
 
-### C++
-- Winsock2 (Windows UDP)
-- MinHook v1.3.4 (optional, for hooks/discovery modules), vendored in `vendor/minhook`
-- REFramework plugin API 1.15.0 headers (optional, for reframework module), vendored in `vendor/reframework`
-- The DXBC hash of DirectX Shader Compiler v1.8.2505.1, vendored in `vendor/dxc-hash`
+C++:
+- Winsock2, for UDP on Windows
+- MinHook 1.3.4, vendored in `vendor/minhook`, for the hooks and discovery modules
+- REFramework plugin API 1.15.0 headers, vendored in `vendor/reframework`, for the reframework module
+- The DXBC hash from DirectX Shader Compiler 1.8.2505.1, vendored in `vendor/dxc-hash`
 
-### Java
-- OpenJDK 25 from the pixi environment, to compile and test `java/` for Java 25.
-- wasi-sdk 34 and Endive 1.1.0, for core's jar: fetched once per user by `scripts/wasm-toolchain.mjs`,
-  pinned by SHA-256.
-- Node.js 20.12 or later from the pixi environment, for the WebAssembly and Java build scripts.
+Java and WebAssembly:
+- OpenJDK 25, from the pixi environment
+- wasi-sdk 34 and Endive 1.1.0, for core's jar. `scripts/wasm-toolchain.mjs`
+  downloads them once per user and checks each against a pinned SHA-256
+- Node.js 20.12 or later, from the pixi environment, for the build scripts
 
-### Runtime
-- Unity assemblies provided by consuming projects (weak references)
-- BepInEx provided by mod loader
-- Java 25 or later for the Java binding and core's jar, started with `--enable-native-access=ALL-UNNAMED`
+At run time:
+- Unity's assemblies and BepInEx come from the game and its mod loader
+- The Java binding and core's jar need Java 25 or later, started with
+  `--enable-native-access=ALL-UNNAMED`
 
-## License
+## Licence
 
-MIT License - see [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
 
-The vendored code under `vendor/` keeps its own licence, in the licence file
-beside it: MinHook BSD-2-Clause (with Hacker Disassembler Engine 32/64),
-REFramework MIT, and DirectX Shader Compiler's DXBC hash University of
-Illinois/NCSA. [legal/](legal/README.md) holds the licence text of every
-third-party component the mods bundle, vendor or link.
+The code in `vendor/` keeps its own licence, in the licence file beside it:
+MinHook is BSD-2-Clause (including the Hacker Disassembler Engine), REFramework
+is MIT, and DirectX Shader Compiler's DXBC hash is University of Illinois/NCSA.
+[legal/](legal/README.md) has the licence text of every third-party component
+the mods bundle, vendor or link.
