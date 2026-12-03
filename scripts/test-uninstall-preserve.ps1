@@ -442,9 +442,27 @@ if ($output -cmatch '(?m)^\s*(Restored|Removed|Kept): ') { throw "kept-conflict:
 Write-Host 'PASS holding folder clash: uninstall exit 1, both copies left, nothing else moved, both paths named'
 
 $run = Start-Run $case ''
-Start-Sleep -Seconds 3
+# Enter goes in once the prompt is out, and again until the run ends: pause may empty the
+# console's input before it reads, so a key that lands before it is lost, and on a loaded
+# machine the body can take well over a fixed sleep to get there.
+# The run's cmd holds its output open for writing, so it is read with sharing allowed.
+function Read-RunOutput([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { (New-Object IO.StreamReader($stream)).ReadToEnd() } finally { $stream.Dispose() }
+}
+$prompted = [Diagnostics.Stopwatch]::StartNew()
+while (-not $run.Process.HasExited -and (Read-RunOutput "$($run.Stem).out") -notmatch 'Press any key') {
+    if ($prompted.Elapsed.TotalSeconds -gt 60) { throw 'pause: no pause prompt within 60 seconds' }
+    Start-Sleep -Milliseconds 200
+}
 if ($run.Process.HasExited) { throw 'pause: a failed uninstall without /y did not wait at the console' }
-Send-Enter $run.Process.Id
+$released = [Diagnostics.Stopwatch]::StartNew()
+while ($true) {
+    try { Send-Enter $run.Process.Id } catch { if (-not $run.Process.HasExited) { throw } }
+    if ($run.Process.WaitForExit(2000)) { break }
+    if ($released.Elapsed.TotalSeconds -gt 30) { throw 'pause: Enter did not release the console within 30 seconds' }
+}
 $output = Complete-Run $run $case 1
 if ($output -notmatch 'Press any key') { throw "pause: no pause prompt`n$output" }
 if (Compare-Object -CaseSensitive $before (Get-Snapshot $case.Game)) { throw 'pause: the game folder changed' }
