@@ -741,6 +741,18 @@
       "canonical": true,
       "global": true,
       "file_comment": ["true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts."]
+    },
+    {
+      "id": "Widescreen",
+      "section": "View",
+      "key": "Widescreen",
+      "type": "bool",
+      "default": true,
+      "aliases": [],
+      "doc": "true (the default): in a game whose mod can, a wide screen shows more of the scene at the sides where the game would draw black bars or stretch its picture: the mod turns off the bars the game draws itself, or widens the 3D view to the screen's shape. false leaves the game's own picture. Core binds it and does not apply it: each mod that can do this reads it, and says whether it reads it at once or when the game starts. Only in a mod that binds it; no flat reader reads it.",
+      "canonical": true,
+      "global": true,
+      "file_comment": ["true (the default): a wide screen shows more of the scene at the sides, not black bars or a stretched picture, where the mod can; set it false to keep the game's own picture."]
     }
   ],
   "retired": [

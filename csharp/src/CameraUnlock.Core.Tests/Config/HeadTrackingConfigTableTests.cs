@@ -96,7 +96,7 @@ namespace CameraUnlock.Core.Tests.Config
         }
 
         [Fact]
-        public void TheGlobalConceptsAreThe31TheSchemaNames()
+        public void TheGlobalConceptsAreThe32TheSchemaNames()
         {
             string[] global =
             {
@@ -105,7 +105,7 @@ namespace CameraUnlock.Core.Tests.Config
                 "StockSights", "PositionLimitX", "PositionLimitY", "PositionLimitYDown", "PositionLimitZ", "PositionLimitZBack",
                 "CollisionEnabled", "CollisionReleaseSmoothing", "ToggleKey",
                 "CycleTrackingModeKey", "YawModeKey", "TrueFreeLookKey", "FirstPersonKey", "LightMultiplier", "GameFov",
-                "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled",
+                "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled", "Widescreen",
             };
             Assert.Equal(global, ConfigConcepts.All.Where(c => c.Global).Select(c => c.Id));
             Assert.Equal(new[] { "CollisionMargin", "CollisionChannel" }, ConfigConcepts.All.Where(c => !c.Global).Select(c => c.Id));
@@ -372,6 +372,43 @@ namespace CameraUnlock.Core.Tests.Config
             var log = new List<string>();
             flat.ApplyValues(new Dictionary<string, string> { { "MirrorsEnabled", "false" } }, log.Add);
             Assert.True(flat.MirrorsEnabled);
+            Assert.Empty(log);
+        }
+
+        // Widescreen reads as a bool, true by default, and refuses a word that is not one for its
+        // default. The C++ twin is TestWidescreen in head_tracking_config_table_tests.cpp.
+        [Fact]
+        public void WidescreenReadsABoolAndDefaultsToFillingTheScreen()
+        {
+            Assert.True(ConfigConcepts.Widescreen.Global);
+            Assert.Equal(ConceptValueFamily.Bool, ConfigConcepts.Widescreen.Family);
+            ConfigTable<HeadTrackingConfigData> table = HeadTrackingConfigTable.Create(
+                ConfigConcepts.MirrorsEnabled, ConfigConcepts.Widescreen);
+            Assert.True(HeadTrackingConfigTableFixtures.Defaults(table).Widescreen);
+
+            string fresh = Encoding.ASCII.GetString(table.RenderFresh(new RenderHeader("G")));
+            int view = fresh.IndexOf("\r\n[View]\r\n", StringComparison.Ordinal);
+            int mirrors = fresh.IndexOf("\r\nMirrorsEnabled=default\r\n", StringComparison.Ordinal);
+            int key = fresh.IndexOf(
+                "\r\n; true (the default): a wide screen shows more of the scene at the sides, not black bars or a stretched picture,"
+                + " where the mod can; set it false to keep the game's own picture.\r\nWidescreen=default\r\n",
+                StringComparison.Ordinal);
+            Assert.True(view >= 0 && mirrors > view && key > mirrors, fresh);
+
+            var config = new HeadTrackingConfigData();
+            ApplyReport report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nWidescreen=false\r\n")), config);
+            Assert.False(config.Widescreen);
+            Assert.Empty(report.Diagnostics);
+
+            config = new HeadTrackingConfigData { Widescreen = false };
+            report = table.Apply(CanonicalIni.Parse(Encoding.ASCII.GetBytes("[View]\r\nWidescreen=maybe\r\n")), config);
+            Assert.True(config.Widescreen);
+            Assert.Single(report.Diagnostics);
+
+            var flat = new HeadTrackingConfigData();
+            var log = new List<string>();
+            flat.ApplyValues(new Dictionary<string, string> { { "Widescreen", "false" } }, log.Add);
+            Assert.True(flat.Widescreen);
             Assert.Empty(log);
         }
 

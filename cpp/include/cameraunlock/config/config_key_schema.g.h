@@ -64,6 +64,7 @@ inline constexpr const char* kFrameRateUnlock = "framerateunlock";
 inline constexpr const char* kFxaa = "fxaa";
 inline constexpr const char* kCutsceneTracking = "cutscenetracking";
 inline constexpr const char* kMirrorsEnabled = "mirrorsenabled";
+inline constexpr const char* kWidescreen = "widescreen";
 
 inline constexpr const char* kLightFollowsHead = "lightfollowshead";
 inline constexpr const char* kSmoothing = "smoothing";
@@ -281,6 +282,7 @@ inline constexpr ConfigKeyAlias kConfigKeyAliases[] = {
     { "truefreelook", "truefreelook", false },
     { "truefreelookkey", "truefreelookkey", false },
     { "udpport", "udpport", false },
+    { "widescreen", "widescreen", false },
     { "worldlockedyaw", "worldspaceyaw", false },
     { "worldspaceyaw", "worldspaceyaw", false },
     { "worldyaw", "worldspaceyaw", false },
@@ -370,6 +372,7 @@ inline constexpr ConfigConceptDefault kConfigConceptDefaults[] = {
     { "Fxaa", config_keys::kFxaa, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
     { "CutsceneTracking", config_keys::kCutsceneTracking, ConfigValueType::kBool, 0, 0.0f, false, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
     { "MirrorsEnabled", config_keys::kMirrorsEnabled, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
+    { "Widescreen", config_keys::kWidescreen, ConfigValueType::kBool, 0, 0.0f, true, nullptr, {0.0f, 0.0f, 0.0f, 0.0f} },
 };
 
 inline constexpr size_t kConfigConceptDefaultCount =

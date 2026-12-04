@@ -231,6 +231,9 @@ namespace CameraUnlock.Core.Config
                 case nameof(ConfigConcepts.MirrorsEnabled):
                     table.Concept(ConfigConcepts.MirrorsEnabled, c => c.MirrorsEnabled, (c, v) => c.MirrorsEnabled = v);
                     return;
+                case nameof(ConfigConcepts.Widescreen):
+                    table.Concept(ConfigConcepts.Widescreen, c => c.Widescreen, (c, v) => c.Widescreen = v);
+                    return;
             }
             // Reached by a concept the schema gained after this switch was written.
             throw new InvalidOperationException("HeadTrackingConfigTable has no binding for " + concept.Id);

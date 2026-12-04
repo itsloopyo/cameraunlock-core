@@ -281,6 +281,15 @@ namespace CameraUnlock.Core.Config
         public bool MirrorsEnabled { get; set; } = true;
 
         /// <summary>
+        /// true (the default): in a mod that can, a wide screen shows more of the scene at the sides
+        /// where the game would draw black bars or stretch its picture (the mod turns off the game's
+        /// own bars, or widens its 3D view); false leaves the game's own picture. Core binds it and
+        /// does not apply it: each mod that can do this reads it. Read only through <see cref="HeadTrackingConfigTable"/>; <see cref="ApplyValues"/>
+        /// does not read it.
+        /// </summary>
+        public bool Widescreen { get; set; } = true;
+
+        /// <summary>
         /// Creates a new config with default values.
         /// </summary>
         public HeadTrackingConfigData()
@@ -374,7 +383,8 @@ namespace CameraUnlock.Core.Config
                     || key == ConfigKeySchema.Keys.Accela || key == ConfigKeySchema.Keys.AccelaPlayers
                     || key == ConfigKeySchema.Keys.FirstPersonKey || key == ConfigKeySchema.Keys.GameFov
                     || key == ConfigKeySchema.Keys.FrameRateUnlock || key == ConfigKeySchema.Keys.Fxaa
-                    || key == ConfigKeySchema.Keys.CutsceneTracking || key == ConfigKeySchema.Keys.MirrorsEnabled) continue;
+                    || key == ConfigKeySchema.Keys.CutsceneTracking || key == ConfigKeySchema.Keys.MirrorsEnabled
+                    || key == ConfigKeySchema.Keys.Widescreen) continue;
 
                 string firstSpelling;
                 if (firstSpellingOf.TryGetValue(key, out firstSpelling))

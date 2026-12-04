@@ -147,6 +147,11 @@ struct HeadTrackingConfig {
     /// binds it and does not apply it: each mod that can draw the mirrors reads it. Read only
     /// through config::HeadTrackingConfigTable; ApplyValues does not read it.
     bool mirrors_enabled = true;
+    /// true (the default): in a mod that can, a wide screen shows more of the scene at the sides
+    /// where the game would draw black bars or stretch its picture (the mod turns off the game's
+    /// own bars, or widens its 3D view); false leaves the game's own picture. Core binds it and
+    /// does not apply it: each mod that can do this reads it. Read only through config::HeadTrackingConfigTable; ApplyValues does not read it.
+    bool widescreen = true;
 
     /// Applies parsed key/value pairs. Keys that resolve to no concept are ignored, so a
     /// mod's own game-specific keys can share the file.

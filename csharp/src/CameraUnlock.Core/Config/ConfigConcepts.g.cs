@@ -212,6 +212,12 @@ namespace CameraUnlock.Core.Config
             new BoolCodec(), new[] { "true (the default): the side mirrors show what is behind from where your head is, where the mod can draw them.", "Each mirror in view costs another pass over the scene; set it false to leave the mirrors as the game draws them. Read when the game starts." }, null, "true",
             true);
 
+        /// <summary>[View] Widescreen.</summary>
+        public static readonly ConceptDescriptor<bool> Widescreen = new ConceptDescriptor<bool>(
+            "Widescreen", "View", "Widescreen", ConceptValueFamily.Bool,
+            new BoolCodec(), new[] { "true (the default): a wide screen shows more of the scene at the sides, not black bars or a stretched picture, where the mod can; set it false to keep the game's own picture." }, null, "true",
+            true);
+
         /// <summary>In the schema's concepts order, which is the order a section's concept rows are written in.</summary>
         internal static readonly ConceptDescriptor[] All =
         {
@@ -248,6 +254,7 @@ namespace CameraUnlock.Core.Config
             Fxaa,
             CutsceneTracking,
             MirrorsEnabled,
+            Widescreen,
         };
 
         /// <summary>The schema's sections, in the order a canonical file writes them.</summary>

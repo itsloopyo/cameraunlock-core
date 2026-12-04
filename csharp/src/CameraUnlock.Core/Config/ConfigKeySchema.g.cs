@@ -72,6 +72,7 @@ namespace CameraUnlock.Core.Config
             public const string Fxaa = "fxaa";
             public const string CutsceneTracking = "cutscenetracking";
             public const string MirrorsEnabled = "mirrorsenabled";
+            public const string Widescreen = "widescreen";
 
             public const string LightFollowsHead = "lightfollowshead";
             public const string Smoothing = "smoothing";
@@ -280,6 +281,7 @@ namespace CameraUnlock.Core.Config
             { "truefreelook", "truefreelook" },
             { "truefreelookkey", "truefreelookkey" },
             { "udpport", "udpport" },
+            { "widescreen", "widescreen" },
             { "worldlockedyaw", "worldspaceyaw" },
             { "worldspaceyaw", "worldspaceyaw" },
             { "worldyaw", "worldspaceyaw" },

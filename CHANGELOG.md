@@ -9,6 +9,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - `[View] Widescreen`, whether a mod fills a wide screen where the game would draw bars or stretch its picture
+
+`Widescreen` is a canonical concept: a bool, `default` true, global, under `[View]` after
+`MirrorsEnabled`. true: in a game whose mod can, a wide screen shows more of the scene at the
+sides where the game would draw black bars or stretch its picture; the mod turns off the bars the
+game draws itself, or widens the 3D view to the screen's shape. false leaves the game's own
+picture. No aliases.
+
+- Fields `HeadTrackingConfigData.Widescreen` and `HeadTrackingConfig::widescreen` (the C++ member
+  after every existing one), both true by default, bound by both `HeadTrackingConfigTable`s. Core
+  binds the row and does not apply it: each mod that can do this reads it.
+- No flat reader reads it; the C# `ApplyValues` skips it before its duplicate-spelling warning.
+- `schema::Concept::Widescreen` is the last value, so no existing value is renumbered.
+- 32 concepts are global, where 31 were.
+- The `head-tracking/` and `global/Defaults.ini` fixtures and docs/canonical-config.md carry it.
+- The C interface is unchanged.
+
+Consuming repos: a new Defaults.ini holds `Widescreen=true` under `[View]`. One already on a
+player's disk has no such line, which reads as true. A game's `CameraUnlock.ini` changes only in a
+mod whose table names the concept.
+
 ### Added - `[View] MirrorsEnabled`, whether a mod draws the vehicle's side mirrors from where the head is
 
 `MirrorsEnabled` is a canonical concept: a bool, `default` true, global, under `[View]` after

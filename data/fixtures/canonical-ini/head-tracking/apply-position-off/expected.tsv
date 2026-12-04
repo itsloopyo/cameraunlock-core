@@ -33,5 +33,6 @@ field	FrameRateUnlock	true
 field	Fxaa	true
 field	CutsceneTracking	false
 field	MirrorsEnabled	true
+field	Widescreen	true
 field	PositionLocalSmoothing	0.0
 field	PositionRemoteSmoothing	0.15

@@ -146,6 +146,7 @@ std::vector<FieldRead> Fields() {
         {"Fxaa", [b](const H& c) { return b(c.fxaa); }},
         {"CutsceneTracking", [b](const H& c) { return b(c.cutscene_tracking); }},
         {"MirrorsEnabled", [b](const H& c) { return b(c.mirrors_enabled); }},
+        {"Widescreen", [b](const H& c) { return b(c.widescreen); }},
         {"PositionLocalSmoothing", [f](const H& c) { return f(c.position.local_smoothing); }},
         {"PositionRemoteSmoothing", [f](const H& c) { return f(c.position.remote_smoothing); }},
     };
@@ -335,20 +336,20 @@ void TestHotkeyDefaults() {
     Check(!flat.collision_enabled, "and the flat reader's collision_enabled to false");
 }
 
-// The C# twin is HeadTrackingConfigTableTests.TheGlobalConceptsAreThe31TheSchemaNames.
+// The C# twin is HeadTrackingConfigTableTests.TheGlobalConceptsAreThe32TheSchemaNames.
 void TestGlobalConcepts() {
-    std::cout << "\n[the global concepts are the 31 the schema names]\n";
+    std::cout << "\n[the global concepts are the 32 the schema names]\n";
     const std::vector<std::string> expected{
         "UdpPort", "EnableOnStartup", "LocalSmoothing", "RemoteSmoothing", "Accela", "AccelaPlayers", "WorldSpaceYaw",
         "RotationEnabled", "DataFreshnessMs", "PositionEnabled", "TrueFreeLook", "FreeLookMarker",
         "StockSights", "PositionLimitX", "PositionLimitY", "PositionLimitYDown", "PositionLimitZ", "PositionLimitZBack",
         "CollisionEnabled", "CollisionReleaseSmoothing", "ToggleKey",
         "CycleTrackingModeKey", "YawModeKey", "TrueFreeLookKey", "FirstPersonKey", "LightMultiplier", "GameFov",
-        "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled"};
+        "FrameRateUnlock", "Fxaa", "CutsceneTracking", "MirrorsEnabled", "Widescreen"};
     std::vector<std::string> global;
     std::vector<std::string> not_global;
     for (const schema::ConceptInfo& info : schema::kConcepts) (info.global ? global : not_global).push_back(info.name);
-    Check(global == expected, "the global concepts are the 31 listed, in schema order");
+    Check(global == expected, "the global concepts are the 32 listed, in schema order");
     Check(not_global == std::vector<std::string>{"CollisionMargin", "CollisionChannel"},
           "CollisionMargin and CollisionChannel are the concepts that are not global");
 }
@@ -630,6 +631,41 @@ void TestMirrorsEnabled() {
     Check(flat.mirrors_enabled && log.empty(), "the flat reader does not read MirrorsEnabled, and says nothing");
 }
 
+// Widescreen reads as a bool, true by default, and refuses a word that is not one for its
+// default. The C# twin is HeadTrackingConfigTableTests.WidescreenReadsABoolAndDefaultsToFillingTheScreen.
+void TestWidescreen() {
+    std::cout << "\n[Widescreen reads and defaults in a mod that names it]\n";
+    static_assert(schema::ConceptTraits<Concept::Widescreen>::kGlobal &&
+                  schema::ConceptTraits<Concept::Widescreen>::kFamily == schema::ValueFamily::kBool);
+    const ConfigTable<HeadTrackingConfig> table = HeadTrackingConfigTable({Concept::MirrorsEnabled, Concept::Widescreen});
+    Check(table.defaults().widescreen, "the table starts it at true, a wide screen filled");
+
+    const std::string fresh = RenderCanonicalFresh(table, kHeader);
+    const std::size_t view = fresh.find("\r\n[View]\r\n");
+    const std::size_t mirrors = fresh.find("\r\nMirrorsEnabled=default\r\n");
+    const std::size_t key = fresh.find(
+        "\r\n; true (the default): a wide screen shows more of the scene at the sides, not black bars or a stretched picture,"
+        " where the mod can; set it false to keep the game's own picture.\r\nWidescreen=default\r\n");
+    Check(view != std::string::npos && mirrors != std::string::npos && key != std::string::npos && view < mirrors &&
+              mirrors < key,
+          "the fresh file writes Widescreen=default with its comment under [View], after MirrorsEnabled");
+
+    HeadTrackingConfig config;
+    ApplyReport report = ApplyCanonical(ParseCanonicalIni("[View]\r\nWidescreen=false\r\n"), table, config);
+    Check(!config.widescreen && report.diagnostics.empty(), "Widescreen=false reads as false with nothing said");
+
+    config = HeadTrackingConfig{};
+    config.widescreen = false;
+    report = ApplyCanonical(ParseCanonicalIni("[View]\r\nWidescreen=maybe\r\n"), table, config);
+    Check(config.widescreen && report.diagnostics.size() == 1,
+          "Widescreen=maybe is refused with a diagnostic and the row takes its default, true");
+
+    HeadTrackingConfig flat;
+    std::vector<std::string> log;
+    flat.ApplyValues({{"Widescreen", "false"}}, [&log](const std::string& line) { log.push_back(line); });
+    Check(flat.widescreen && log.empty(), "the flat reader does not read Widescreen, and says nothing");
+}
+
 void TestArguments() {
     std::cout << "\n[arguments]\n";
     Check(Contains(Thrown([] { HeadTrackingConfigTable({}); }), "needs the concepts"), "an empty list throws");
@@ -700,6 +736,7 @@ int RunHeadTrackingConfigTableTests() {
         TestFxaa();
         TestCutsceneTracking();
         TestMirrorsEnabled();
+        TestWidescreen();
         TestArguments();
         TestOnlyNamedConcepts();
         TestDerivedConfig();
