@@ -65,16 +65,27 @@ int PoolBlocksScore(const Memory& mem, std::uintptr_t blocks) {
 // in block 0, and ends block 0's entries with an empty header
 // (FNameEntryAllocator::AllocateNewBlock), so block 0's entries run to within
 // one longest entry of its end. Its end, stride << shift bytes, is the one
-// that holds them that closely.
+// that holds them that closely. A block 0 whose last name ends exactly at its
+// end has no room for the empty header, so the walk reads on into whatever
+// follows it (in GTA III's Definitive Edition, block 1, allocated right after);
+// a block size the walk lands on exactly is then its end: the one block 1
+// starts at, where the blocks lie end to end, else the last one landed on.
 std::optional<int> PoolBlockShift(const Memory& mem, std::uintptr_t blocks, const PoolLayout& layout, std::string& why) {
     if (!PlausiblePtr(mem.Ptr(blocks + 8))) {
         why = "the name pool has one block, so how many names a block holds cannot be told yet";
         return std::nullopt;
     }
     const std::uintptr_t block0 = mem.Ptr(blocks);
+    const std::uintptr_t block1 = mem.Ptr(blocks + 8);
     const std::size_t most = layout.stride << kMaxBlockShift;
     std::size_t used = 0;
+    std::optional<int> exact, adjoining;
     for (;;) {
+        for (int shift = kMinBlockShift; shift <= kMaxBlockShift; ++shift)
+            if (used && used == layout.stride << shift) {
+                exact = shift;
+                if (block1 == block0 + used) adjoining = shift;
+            }
         std::uint16_t header = 0;
         if (!mem.Get(block0 + used + layout.header, header)) {
             why = "the name pool's block 0 does not read to its end";
@@ -99,6 +110,8 @@ std::optional<int> PoolBlockShift(const Memory& mem, std::uintptr_t blocks, cons
         }
         found = shift;
     }
+    if (!found && adjoining) return adjoining;
+    if (!found && exact) return exact;
     if (!found) why = "block 0's names (" + std::to_string(used) + " bytes) fill no block size to within one name";
     return found;
 }

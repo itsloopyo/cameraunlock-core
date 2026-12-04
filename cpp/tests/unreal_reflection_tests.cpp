@@ -213,6 +213,17 @@ public:
 
     std::uint32_t NameId(const std::string& s) { return Name(s); }
 
+    // Block 0's names run to exactly its end, leaving no room for the empty
+    // header, so the walk reads straight on into block 1 (GTA III's
+    // Definitive Edition).
+    void FillBlockZeroExactly() {
+        if (!g_.pool) throw std::logic_error("this generation has no name pool");
+        const std::size_t end = Stride() << 16, prefix = g_.casePreserving ? 4 : 0;
+        while (end - poolCursor_ > 1000) poolCursor_ += PoolEntry(block0_ + poolCursor_, std::string(500, 'q'), 0);
+        poolCursor_ += PoolEntry(block0_ + poolCursor_, std::string(end - poolCursor_ - prefix - 2, 'r'), 0);
+        if (poolCursor_ != end || block1_ != block0_ + end) throw std::logic_error("block 0 is not filled to block 1");
+    }
+
 private:
     // ---- names ----
     std::uint32_t Name(const std::string& s) {
@@ -825,6 +836,21 @@ void TestSubobjectNamedLikeClassDefault() {
     }
 }
 
+// Block 0 filled to its last byte, with block 1 straight after it.
+void TestBlockZeroFilledExactly() {
+    std::cout << "  -- name pool block 0 filled to its last byte\n";
+    for (const Generation* g : {&kUE427, &kUE5, &kCasePreserving}) {
+        World w(*g);
+        w.FillBlockZeroExactly();
+        const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
+        if (!r.found) std::cout << "     " << g->label << " stopped at " << StageName(r.reached) << ": " << r.why << "\n";
+        CHECK(r.found.has_value());
+        if (!r.found) continue;
+        CHECK(r.found->objects.names.blockShift == 16);
+        CHECK(NameString(w.arena, r.found->objects.names, w.secondBlockName) == World::kSecondBlockName);
+    }
+}
+
 // A second pair of offsets that reads "Class" off UClass's own header, as
 // Oblivion Remastered (GDK) gave in one start. Here Class's OuterPrivate (made
 // a non-pointer for the test) holds Class's name index in its high dword, so an
@@ -1287,6 +1313,7 @@ int RunUnrealReflectionTests() {
     TestObjectHeaderRefusals();
     TestClassDefaultOfClass();
     TestSubobjectNamedLikeClassDefault();
+    TestBlockZeroFilledExactly();
     TestSecondClassNamePair();
     TestClassDefaultNotYetCreated();
     TestNativeFunctionsNotYetMade();
