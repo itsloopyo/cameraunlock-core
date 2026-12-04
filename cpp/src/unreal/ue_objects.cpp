@@ -268,6 +268,15 @@ std::vector<std::uintptr_t> Objects::FindPaths(const std::vector<std::string>& p
     return found;
 }
 
+bool Objects::IsTemplate(std::uintptr_t obj) const {
+    if (Flags(obj) & (header.classDefault | header.archetype)) return true;
+    if (header.archetypeOnDefaults) return false;
+    std::size_t depth = 0;
+    for (std::uintptr_t o = Outer(obj); o && depth < kMaxOuters; o = Outer(o), ++depth)
+        if (IsClassDefault(o)) return true;
+    return false;
+}
+
 std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string& why, bool& notLoaded) {
     const Memory& mem = *objects.mem;
     const std::size_t fname = FNameSize(objects.names);
@@ -422,6 +431,9 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
                 std::snprintf(each, sizeof each, " 0x%x at +0x%zx", bit, spots[i]);
                 why += each;
             }
+            // The class defaults and objects the engine makes next clear
+            // candidates, so a later look may leave one.
+            notLoaded = true;
             return std::nullopt;
         }
         // Which objects keep the likeliest bit from being it: the bit the fewest
@@ -465,13 +477,35 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         return std::nullopt;
     }
     const std::size_t at = cdo[0].first;
-    const std::uint32_t archetype = allDefaults[at] & ~cdo[0].second & ~anyClass[at];
-    if (archetype == 0 || (archetype & (archetype - 1)) != 0) {
+    std::uint32_t archetype = allDefaults[at] & ~cdo[0].second & ~anyClass[at];
+    if ((archetype & (archetype - 1)) != 0) {
         char bits[16];
         std::snprintf(bits, sizeof bits, "0x%x", archetype);
         why = std::string("the bits every class default carries past RF_ClassDefaultObject and no native class does are ") +
               bits + ", not one (RF_ArchetypeObject)";
+        notLoaded = true;
         return std::nullopt;
+    }
+    if (archetype == 0) {
+        // What Remains of Edith Finch makes its class defaults with RF_Public and
+        // RF_ClassDefaultObject only: UClass::CreateDefaultObject passes 0x11 to
+        // StaticAllocateObject (FinchGame.exe RVA 0x5d024d, read 2026-12-04).
+        // There, with RF_ClassDefaultObject at its stock 0x10, RF_ArchetypeObject
+        // is taken as the stock 0x20 after it, provided no native class carries it.
+        constexpr std::uint32_t kStockClassDefault = 0x10, kStockArchetype = 0x20;
+        char bits[16];
+        std::snprintf(bits, sizeof bits, "0x%x", cdo[0].second);
+        const std::string none = "no bit past RF_ClassDefaultObject is on every class default and on no native class";
+        if (cdo[0].second != kStockClassDefault) {
+            why = none + ", and RF_ClassDefaultObject is " + bits + ", not 0x10, so RF_ArchetypeObject cannot be taken as 0x20";
+            return std::nullopt;
+        }
+        if (anyClass[at] & kStockArchetype) {
+            why = none + ", and 0x20 is on a native class (RF_ArchetypeObject)";
+            return std::nullopt;
+        }
+        archetype = kStockArchetype;
+        h.archetypeOnDefaults = false;
     }
     h.flags = spots[at];
     h.classDefault = cdo[0].second;

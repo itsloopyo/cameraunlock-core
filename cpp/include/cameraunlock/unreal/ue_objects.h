@@ -40,10 +40,13 @@ inline constexpr std::size_t kUObjectIndex = 0x0C;
 
 // Where UObjectBase keeps ClassPrivate, NamePrivate and ObjectFlags, and the
 // EObjectFlags bits a class default object (RF_ClassDefaultObject) and an
-// archetype (RF_ArchetypeObject) carry.
+// archetype (RF_ArchetypeObject) carry. `archetypeOnDefaults` is false in an
+// engine whose class defaults, and so their default subobjects, are made
+// without RF_ArchetypeObject.
 struct ObjectHeader {
     std::size_t cls = 0, name = 0, flags = 0;
     std::uint32_t classDefault = 0, archetype = 0;
+    bool archetypeOnDefaults = true;
 };
 
 std::optional<ObjectArray> FindObjectArray(const memory::Memory& mem, const memory::ModuleMap& module);
@@ -76,7 +79,9 @@ struct Objects {
     std::uint32_t Flags(std::uintptr_t obj) const { return mem->Or0<std::uint32_t>(obj + header.flags); }
     bool IsClassDefault(std::uintptr_t obj) const { return (Flags(obj) & header.classDefault) != 0; }
     // A class default object or an archetype: a template, not a live object.
-    bool IsTemplate(std::uintptr_t obj) const { return (Flags(obj) & (header.classDefault | header.archetype)) != 0; }
+    // Where class defaults carry no RF_ArchetypeObject, so neither do their
+    // default subobjects, an object inside a class default is one too.
+    bool IsTemplate(std::uintptr_t obj) const;
     // OuterPrivate follows the 8-aligned FName: 0x20, or 0x28 with case-preserving names.
     std::size_t OuterOffset() const { return header.name + ((FNameSize(names) + 7) & ~std::size_t{7}); }
     std::uintptr_t Outer(std::uintptr_t obj) const { return obj ? mem->Ptr(obj + OuterOffset()) : 0; }
@@ -109,8 +114,11 @@ struct Objects {
 // bit set on every class default (an object named "Default__" and its own
 // class's name) and on no other object, and
 // RF_ArchetypeObject the other bit every class default carries and no native
-// class does. Nothing, with `why`, unless each is found once; `notLoaded` is
-// set while the engine has made too few class defaults to tell.
+// class does, or, in an engine that makes its class defaults without it, the
+// stock 0x20 when RF_ClassDefaultObject is the stock 0x10 and no native class
+// carries 0x20. Nothing, with `why`, unless each is found once; `notLoaded` is
+// set while the engine has made too few class defaults to tell, or while more
+// than one bit is left for either, which the objects it makes next may clear.
 std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string& why, bool& notLoaded);
 
 }  // namespace cameraunlock::unreal

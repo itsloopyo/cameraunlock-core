@@ -213,6 +213,27 @@ public:
 
     std::uint32_t NameId(const std::string& s) { return Name(s); }
 
+    // Class defaults made with RF_Public and RF_ClassDefaultObject only, as What
+    // Remains of Edith Finch makes them, their default subobjects inheriting no
+    // RF_ArchetypeObject from them; `keep` holds on to it.
+    void ClassDefaultsWithoutArchetype(std::uintptr_t keep = 0) {
+        for (const std::uintptr_t o : slots_) {
+            if (o == keep) continue;
+            const std::uint32_t flags = arena.Or0<std::uint32_t>(o + kHeaderFlags);
+            const std::uintptr_t outer = arena.Or0<std::uint64_t>(o + (g_.casePreserving ? 0x28 : 0x20));
+            if ((flags & kClassDefault) || (outer && outer != keep && (arena.Or0<std::uint32_t>(outer + kHeaderFlags) & kClassDefault)))
+                arena.Put<std::uint32_t>(o + kHeaderFlags, flags & ~kArchetype);
+        }
+    }
+
+    // Every class default's flags with `set` set and `clear` cleared.
+    void ChangeClassDefaults(std::uint32_t set, std::uint32_t clear = 0) {
+        for (const std::uintptr_t o : slots_) {
+            const std::uint32_t flags = arena.Or0<std::uint32_t>(o + kHeaderFlags);
+            if (flags & kClassDefault) arena.Put<std::uint32_t>(o + kHeaderFlags, (flags | set) & ~clear);
+        }
+    }
+
     // Block 0's names run to exactly its end, leaving no room for the empty
     // header, so the walk reads straight on into block 1 (GTA III's
     // Definitive Edition).
@@ -586,7 +607,7 @@ private:
             return o;
         };
         Cdo("Default__Object", object, core, objectVt);
-        if (actorDefault_) Cdo("Default__Actor", actor, engine, actorVt);
+        if (actorDefault_) obj["Default__Actor"] = Cdo("Default__Actor", actor, engine, actorVt);
         Cdo("Default__LocalPlayer", localPlayer, engine, localPlayerVt);
         if (classDefaultOfClass_) NewObject("Default__Class", cls, core);
 
@@ -598,7 +619,7 @@ private:
             const std::string pad = "PadClass" + std::to_string(i);
             NewObject("Default__" + pad, Cls(pad.c_str(), core, object), core, 0x40);
         }
-        NewObject("PadComponent", object, slots_.back(), 0x40);
+        obj["padComponent"] = NewObject("PadComponent", object, slots_.back(), 0x40);
         // Pacific Drive: the class default of LocalWhiteboardComponent makes a default
         // subobject of class Whiteboard named Default__LocalWhiteboardComponent, with
         // RF_Public, RF_ArchetypeObject and RF_DefaultSubObject (0x40021) and no
@@ -800,6 +821,29 @@ void TestObjectHeaderRefusals() {
     CHECK(a.reached == ReflectionStage::Header);
     CHECK(!a.notLoaded);
     CHECK(a.why.find("RF_ArchetypeObject") != std::string::npos);
+
+    // Two bits past RF_ClassDefaultObject on every class default and no native
+    // class: a class default made later can clear one, so it is asked again.
+    World twoBits(kUE427);
+    constexpr std::uint32_t kNeedPostLoad = 0x1000;
+    twoBits.ChangeClassDefaults(kNeedPostLoad);
+    twoBits.arena.Put<std::uint32_t>(twoBits.obj["pawn"] + kHeaderFlags, kNeedPostLoad);
+    const ReflectionDiscoveryResult t = DiscoverReflection(twoBits.arena, twoBits.arena.module, twoBits.arena);
+    if (t.found || t.reached != ReflectionStage::Header) std::cout << "     two bits reached " << StageName(t.reached) << ": " << t.why << "\n";
+    CHECK(!t.found.has_value());
+    CHECK(t.reached == ReflectionStage::Header);
+    CHECK(t.notLoaded);
+    CHECK(t.why.find("carries past RF_ClassDefaultObject") != std::string::npos);
+
+    // Two bits on every class default and on no other object: one may be
+    // cleared by an object made later, so it is asked again.
+    World twoDefaultBits(kUE427);
+    twoDefaultBits.ChangeClassDefaults(kNeedPostLoad);
+    const ReflectionDiscoveryResult c = DiscoverReflection(twoDefaultBits.arena, twoDefaultBits.arena.module, twoDefaultBits.arena);
+    CHECK(!c.found.has_value());
+    CHECK(c.reached == ReflectionStage::Header);
+    CHECK(c.notLoaded);
+    CHECK(c.why.find("not one (RF_ClassDefaultObject)") != std::string::npos);
 }
 
 // The Outer Worlds: Spacer's Choice Edition makes Default__Class, whose class is
@@ -817,6 +861,52 @@ void TestClassDefaultOfClass() {
     if (!r.found) return;
     CHECK(r.found->objects.header.classDefault == kClassDefault);
     CHECK(r.found->objects.header.archetype == kArchetype);
+    CHECK(r.found->objects.header.archetypeOnDefaults);
+}
+
+// What Remains of Edith Finch makes its class defaults with RF_Public and
+// RF_ClassDefaultObject only (UClass::CreateDefaultObject passes 0x11 to
+// StaticAllocateObject, FinchGame.exe RVA 0x5d024d). RF_ArchetypeObject is the
+// bit after RF_ClassDefaultObject, whether no class default carries it or only
+// some do (one loaded from a package with its export's flags), and is refused
+// for good while a native class carries it.
+void TestClassDefaultsWithoutArchetype() {
+    std::cout << "  -- class defaults made without RF_ArchetypeObject\n";
+    for (const Generation* g : {&kUE412, &kUE418, &kUE427, &kUE5, &kCasePreserving}) {
+        for (const bool someKeep : {false, true}) {
+            World w(*g);
+            w.ClassDefaultsWithoutArchetype(someKeep ? w.obj["Default__Actor"] : 0);
+            const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
+            if (!r.found) std::cout << "     " << g->label << " stopped at " << StageName(r.reached) << ": " << r.why << "\n";
+            CHECK(r.found.has_value());
+            if (!r.found) continue;
+            CHECK(r.found->objects.header.classDefault == kClassDefault);
+            CHECK(r.found->objects.header.archetype == kArchetype);
+            CHECK(!r.found->objects.header.archetypeOnDefaults);
+            // A default subobject of a class default is still a template; a live object is not.
+            CHECK(r.found->objects.IsTemplate(w.obj["padComponent"]));
+            CHECK(!r.found->objects.IsTemplate(w.obj["pawn"]));
+        }
+    }
+    World nativeArchetype(kUE427);
+    nativeArchetype.ClassDefaultsWithoutArchetype();
+    nativeArchetype.arena.Put<std::uint32_t>(nativeArchetype.obj["Actor"] + kHeaderFlags, kPublic | kStandalone | kArchetype);
+    const ReflectionDiscoveryResult a = DiscoverReflection(nativeArchetype.arena, nativeArchetype.arena.module, nativeArchetype.arena);
+    CHECK(!a.found.has_value());
+    CHECK(a.reached == ReflectionStage::Header);
+    CHECK(!a.notLoaded);
+    CHECK(a.why.find("RF_ArchetypeObject") != std::string::npos);
+
+    // RF_ClassDefaultObject found away from its stock 0x10: the bit after it is no
+    // evidence of RF_ArchetypeObject, and the header is refused.
+    World movedDefault(kUE427);
+    movedDefault.ClassDefaultsWithoutArchetype();
+    movedDefault.ChangeClassDefaults(0x800, kClassDefault);
+    const ReflectionDiscoveryResult m = DiscoverReflection(movedDefault.arena, movedDefault.arena.module, movedDefault.arena);
+    CHECK(!m.found.has_value());
+    CHECK(m.reached == ReflectionStage::Header);
+    CHECK(!m.notLoaded);
+    CHECK(m.why.find("not 0x10") != std::string::npos);
 }
 
 // A default subobject named like a class default of another class (Pacific
@@ -1312,6 +1402,7 @@ int RunUnrealReflectionTests() {
         TestGeneration(*g);
     TestObjectHeaderRefusals();
     TestClassDefaultOfClass();
+    TestClassDefaultsWithoutArchetype();
     TestSubobjectNamedLikeClassDefault();
     TestBlockZeroFilledExactly();
     TestSecondClassNamePair();
