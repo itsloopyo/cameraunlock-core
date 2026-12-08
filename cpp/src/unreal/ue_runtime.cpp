@@ -77,7 +77,7 @@ bool LooksLikePointer(std::uintptr_t v) {
     // Heap or .data in the user-mode 64-bit range, 8-byte aligned, not the
     // small immediate range that often appears in flag fields.
     if (v < 0x10000) return false;
-    if (v > 0x7fffffffffffULL) return false;
+    if (static_cast<std::uint64_t>(v) > 0x7fffffffffffULL) return false;
     if ((v & 0x7) != 0) return false;
     return true;
 }

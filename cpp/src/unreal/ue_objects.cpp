@@ -75,7 +75,7 @@ std::optional<ObjectArray> ChunkedAt(const Memory& mem, std::uintptr_t at) {
         return v;
     };
     std::uintptr_t objects;
-    std::memcpy(&objects, raw, 8);
+    std::memcpy(&objects, raw, sizeof objects);
     if (!PlausiblePtr(objects)) return std::nullopt;
     for (const ChunkedHeader& h : kChunkedHeaders) {
         const std::int32_t num = i32(h.numElements), max = i32(h.maxElements);
@@ -386,8 +386,8 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         }
         if (!known->second) return std::nullopt;
         if (known->second->empty()) return false;
-        std::uint64_t cls;
-        std::memcpy(&cls, raw + h.cls, 8);
+        std::uintptr_t cls;
+        std::memcpy(&cls, raw + h.cls, sizeof cls);
         const std::uint32_t classIndex = mem.Or0<std::uint32_t>(cls + h.name);
         auto className = classNames.find(classIndex);
         if (className == classNames.end()) className = classNames.emplace(classIndex, Lower(NameString(mem, objects.names, classIndex))).first;
@@ -398,8 +398,8 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         if (!mem.Read(obj, raw, sizeof raw)) return false;
         const std::optional<bool> def = isDefault(raw);
         if (!def) return false;
-        std::uint64_t cls;
-        std::memcpy(&cls, raw + h.cls, 8);
+        std::uintptr_t cls;
+        std::memcpy(&cls, raw + h.cls, sizeof cls);
         for (std::size_t i = 0; i < spots.size(); ++i) {
             std::uint32_t word;
             std::memcpy(&word, raw + spots[i], 4);
