@@ -13,6 +13,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "skips.h"
+
 namespace {
 
 int g_failures = 0;
@@ -20,6 +22,17 @@ int g_failures = 0;
 void Check(bool cond, const std::string& name) {
     std::cout << (cond ? "  [PASS] " : "  [FAIL] ") << name << "\n";
     if (!cond) ++g_failures;
+}
+
+// A shape Wine's GetPrivateProfileStringA (Proton 11) reads otherwise than Windows' does. Under
+// Wine a legacy import reads through Wine's, as the published build it imports from did there,
+// and the migration of a file with a byte order mark follows Wine's reading, so each is pinned.
+void CheckReading(bool on_windows, const std::string& windows_name, bool under_wine, const std::string& wine_name) {
+    if (cameraunlock::tests::UnderWine()) {
+        Check(under_wine, "under Wine, " + wine_name);
+    } else {
+        Check(on_windows, windows_name);
+    }
 }
 
 constexpr char kAbsent[] = "<absent>";
@@ -123,19 +136,23 @@ void TestNames() {
     Check(Read("General", "K") == "v", "a header followed by a comment is recognised");
 
     WriteIni("[Open\r\nK=v\r\n");
-    Check(Read("Open", "K") == "v", "a header with no ']' opens the section it names");
+    CheckReading(Read("Open", "K") == "v", "a header with no ']' opens the section it names",
+                 Read("Open", "K") == kAbsent, "a header with no ']' opens no section");
 
     WriteIni("Early=1\r\n[General]\r\nK=2\r\n");
     // A section name that trims to nothing must sit in writable memory: given the literal ""
     // or " ", both calls raise an access violation on Windows 11 26200 once the file holds
     // a header.
     char emptySection[] = "";
-    Check(Read(emptySection, "Early") == kAbsent, "a key before any header is unreachable with section \"\"");
+    CheckReading(Read(emptySection, "Early") == kAbsent, "a key before any header is unreachable with section \"\"",
+                 Read(emptySection, "Early") == "1", "a key before any header is read with section \"\"");
     Check(Read("General", "Early") == kAbsent, "and unreachable through the first section");
 
     WriteIni("[General]\r\n  ;Spaced=1\r\n;Bare=1\r\nK=v\r\n");
-    Check(Read("General", ";Spaced") == kAbsent && Read("General", ";Bare") == kAbsent,
-          "a ';' line is a comment, after leading whitespace too");
+    CheckReading(Read("General", ";Spaced") == kAbsent && Read("General", ";Bare") == kAbsent,
+                 "a ';' line is a comment, after leading whitespace too",
+                 Read("General", ";Spaced") == "1" && Read("General", ";Bare") == "1",
+                 "a ';' line is read as a key by its name");
     Check(KeysOf("General") == std::vector<std::string>{"K"}, "neither comment line is a key");
 
     WriteIni("[General]\r\n#Key=1\r\n");
@@ -185,8 +202,11 @@ void TestEncoding() {
     std::cout << "Byte order marks and encodings:\n";
 
     WriteIni("\xEF\xBB\xBF[General]\r\nK=v\r\n");
-    Check(Read("General", "K") == kAbsent,
-          "a UTF-8 byte order mark before the first header hides that section");
+    CheckReading(Read("General", "K") == kAbsent, "a UTF-8 byte order mark before the first header hides that section",
+                 Read("General", "K") == "v", "a UTF-8 byte order mark before the first header is skipped");
+    WriteIni("\xEF\xBB\xBF[General]\r\nK=v\r\n[General]\r\nC=1\r\n");
+    CheckReading(Read("General", "C") == "1", "with that section hidden, a second [General] is read",
+                 Read("General", "C") == kAbsent, "behind a byte order mark, a second [General] is not read");
 
     WriteIni("\xEF\xBB\xBF; c\r\n[General]\r\nK=v\r\n");
     Check(Read("General", "K") == "v", "a UTF-8 byte order mark before a comment line is harmless");
@@ -204,16 +224,22 @@ void TestControlBytes() {
     } skipped[] = {{'\0', "NUL"}, {'\x1A', "SUB"}, {'\x0B', "VT"}, {'\x0C', "FF"}};
     for (const auto& c : skipped) {
         const std::string b(1, c.byte);
+        const std::string wine_before = c.byte == '\0' ? kAbsent : "5";
         WriteIni("[General]\r\n" + b + "K=5\r\n");
-        Check(Read("General", "K") == "5", std::string(c.name) + " before a key is skipped");
+        CheckReading(Read("General", "K") == "5", std::string(c.name) + " before a key is skipped",
+                     Read("General", "K") == wine_before,
+                     std::string(c.name) + (c.byte == '\0' ? " before a key hides it" : " before a key is skipped"));
         WriteIni("[General]\r\nK" + b + "=5\r\n");
         Check(Read("General", "K") == "5", std::string(c.name) + " after a key is skipped");
         WriteIni(b + "[General]\r\nK=5\r\n");
-        Check(Read("General", "K") == "5", std::string(c.name) + " before a header is skipped");
+        CheckReading(Read("General", "K") == "5", std::string(c.name) + " before a header is skipped",
+                     Read("General", "K") == wine_before,
+                     std::string(c.name) + (c.byte == '\0' ? " before a header hides its section" : " before a header is skipped"));
     }
 
     WriteIni("[General]\r\nK=a" + std::string(1, '\0') + "b\r\n");
-    Check(Read("General", "K") == std::string("a\0b", 3), "NUL in the middle of a value is kept");
+    CheckReading(Read("General", "K") == std::string("a\0b", 3), "NUL in the middle of a value is kept",
+                 Read("General", "K") == "a", "NUL in the middle of a value ends it");
     WriteIni("[General]\r\nK=a\x1A" "b\r\n");
     Check(Read("General", "K") == "a\x1A" "b", "SUB in the middle of a value is kept");
 

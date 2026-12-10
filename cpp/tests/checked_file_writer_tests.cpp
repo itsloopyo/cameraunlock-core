@@ -26,6 +26,8 @@
 #include <utility>
 #include <vector>
 
+#include "skips.h"
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -590,7 +592,13 @@ void HiddenAndSystemAttributesAreKept(const fs::path& dir) {
     SetFileAttributesW(target.c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
     Check(WriteFileChecked(target.wstring(), "a=1", "a=2").Committed(), "a hidden system file is replaced");
     const DWORD after = GetFileAttributesW(target.c_str());
-    Check((after & FILE_ATTRIBUTE_HIDDEN) != 0 && (after & FILE_ATTRIBUTE_SYSTEM) != 0, "its attributes survive");
+    if (cameraunlock::tests::UnderWine()) {
+        // Wine: the attributes after are FILE_ATTRIBUTE_ARCHIVE alone.
+        cameraunlock::tests::SkipUnderWine(g_scenario + ": its attributes survive",
+                                           "Wine's ReplaceFileW does not keep the replaced file's attributes");
+    } else {
+        Check((after & FILE_ATTRIBUTE_HIDDEN) != 0 && (after & FILE_ATTRIBUTE_SYSTEM) != 0, "its attributes survive");
+    }
     Check(HoldsBytes(target, "a=2"), "the target holds the candidate");
     Check(ListingIs(dir, {kFileName}), "nothing else is left");
 }

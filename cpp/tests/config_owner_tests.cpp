@@ -33,6 +33,8 @@
 #include <utility>
 #include <vector>
 
+#include "skips.h"
+
 namespace cameraunlock::config::detail {
 
 struct ConfigOwnerTestAccess {
@@ -2332,7 +2334,7 @@ void KilledDuring(const std::string& label, const fs::path& dir) {
     PROCESS_INFORMATION process{};
     const bool started = CreateProcessW(exe.data(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(),
                                         &startup, &process) != FALSE;
-    Check(started, "started the child");
+    Check(started, started ? "started the child" : "started the child: Windows error " + std::to_string(GetLastError()));
     if (!started) return;
     const bool exited = WaitForSingleObject(process.hProcess, 60000) == WAIT_OBJECT_0;
     DWORD code = 0;
@@ -2396,6 +2398,23 @@ void RunScenario(const std::string& name, const std::function<void(const fs::pat
     fs::remove_all(dir);
 }
 
+// What Windows does and Wine does not, for the scenarios that need it.
+// Wine turns a deny ACE into the file's Unix mode, and the SetNamedSecurityInfoW that puts the
+// old DACL back then fails with ERROR_ACCESS_DENIED, so neither a scenario's second half nor its
+// cleanup can run.
+constexpr char kWineKeepsDenied[] = "Wine cannot give back access a DACL denied, which the scenarios that deny it need";
+// Wine opens a file another handle has marked for deletion, which Windows refuses.
+constexpr char kWineOpensPendingDelete[] = "Wine opens a file that is pending deletion, which Windows refuses";
+
+void RunScenarioOnWindows(const std::string& name, const char* wine_reason,
+                          const std::function<void(const fs::path&)>& body) {
+    if (cameraunlock::tests::UnderWine()) {
+        cameraunlock::tests::SkipUnderWine(name, wine_reason);
+        return;
+    }
+    RunScenario(name, body);
+}
+
 }  // namespace
 
 int RunConfigOwnerInterruptChild(const char* label) {
@@ -2435,13 +2454,13 @@ int RunConfigOwnerTests() {
     RunScenario("an-undecodable-import-defers", AnUndecodableImportDefers);
     RunScenario("an-absent-import-defers", AnAbsentImportDefers);
     RunScenario("a-read-only-legacy-file-is-imported-and-left-as-it-was", AReadOnlyLegacyFileIsImportedAndLeftAsItWas);
-    RunScenario("a-folder-that-cannot-be-written-defers", AFolderThatCannotBeWrittenDefers);
-    RunScenario("a-read-only-legacy-file-that-cannot-be-read-could-not-be-read",
-                AReadOnlyLegacyFileThatCannotBeReadCouldNotBeRead);
+    RunScenarioOnWindows("a-folder-that-cannot-be-written-defers", kWineKeepsDenied, AFolderThatCannotBeWrittenDefers);
+    RunScenarioOnWindows("a-read-only-legacy-file-that-cannot-be-read-could-not-be-read", kWineKeepsDenied,
+                         AReadOnlyLegacyFileThatCannotBeReadCouldNotBeRead);
     RunScenario("a-legacy-file-held-denying-read-sharing-defers", ALegacyFileHeldDenyingReadSharingDefers);
     RunScenario("a-config-held-denying-read-sharing-defers-and-nothing-is-imported",
                 AConfigHeldDenyingReadSharingDefersAndNothingIsImported);
-    RunScenario("a-file-pending-deletion-defers", AFilePendingDeletionDefers);
+    RunScenarioOnWindows("a-file-pending-deletion-defers", kWineOpensPendingDelete, AFilePendingDeletionDefers);
     RunScenario("an-import-that-writes-the-file-defers", AnImportThatWritesTheFileDefers);
     RunScenario("a-verify-mismatch-defers", AVerifyMismatchDefers);
     RunScenario("a-value-no-codec-writes-defers", AValueNoCodecWritesDefers);
@@ -2467,12 +2486,14 @@ int RunConfigOwnerTests() {
     RunScenario("reload-reads-an-unstamped-config-and-never-imports", ReloadReadsAnUnstampedConfigAndNeverImports);
     RunScenario("reload-of-an-unreadable-file-keeps-the-settings", ReloadOfAnUnreadableFileKeepsTheSettings);
     RunScenario("a-reload-that-keeps-failing-is-reported-once", AReloadThatKeepsFailingIsReportedOnce);
-    RunScenario("a-config-whose-write-time-cannot-be-read-defers", AConfigWhoseWriteTimeCannotBeReadDefers);
-    RunScenario("a-reload-whose-write-time-cannot-be-read-is-unreadable", AReloadWhoseWriteTimeCannotBeReadIsUnreadable);
+    RunScenarioOnWindows("a-config-whose-write-time-cannot-be-read-defers", kWineKeepsDenied,
+                         AConfigWhoseWriteTimeCannotBeReadDefers);
+    RunScenarioOnWindows("a-reload-whose-write-time-cannot-be-read-is-unreadable", kWineKeepsDenied,
+                         AReloadWhoseWriteTimeCannotBeReadIsUnreadable);
     RunScenario("defaults-ini-absent-is-created-with-the-built-in-values", DefaultsIniAbsentIsCreatedWithTheBuiltInValues);
     RunScenario("defaults-ini-under-a-missing-folder-is-not-created", DefaultsIniUnderAMissingFolderIsNotCreated);
-    RunScenario("defaults-ini-in-a-folder-that-denies-file-creation-is-not-created",
-                DefaultsIniInAFolderThatDeniesFileCreationIsNotCreated);
+    RunScenarioOnWindows("defaults-ini-in-a-folder-that-denies-file-creation-is-not-created", kWineKeepsDenied,
+                         DefaultsIniInAFolderThatDeniesFileCreationIsNotCreated);
     RunScenario("a-packaged-game-reads-defaults-ini-and-never-creates-it", APackagedGameReadsDefaultsIniAndNeverCreatesIt);
     RunScenario("defaults-ini-present-is-read", DefaultsIniPresentIsRead);
     RunScenario("a-refused-value-is-told-only-where-the-game-takes-it", ARefusedValueIsToldOnlyWhereTheGameTakesIt);

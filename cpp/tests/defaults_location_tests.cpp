@@ -17,6 +17,8 @@
 #ifdef _WIN32
 #include <windows.h>
 
+#include "skips.h"
+
 #include <random>
 #endif
 
@@ -291,13 +293,24 @@ void TestRealProbe() {
     const DefaultsProbe probe = ProbeDefaults();
     const DefaultsResolution resolution = ResolveDefaults(probe);
 
-    Check(probe.platform == DefaultsPlatform::kWindows, "the platform is Windows");
     Check(probe.known_folder == roaming, "the known folder is the one the registry names");
-    Check(probe.package_result && *probe.package_result == kDefaultsNoPackage,
-          "GetCurrentPackageFullName says the process is not packaged");
-    Check(resolution.candidates.size() == 1 && resolution.candidates[0].may_create &&
-              resolution.candidates[0].path == (folder / L"Defaults.ini").wstring(),
-          "the one candidate is the roaming Defaults.ini, and it may be created");
+    const char* wine = cameraunlock::tests::WineVersion();
+    if (!wine) {
+        Check(probe.platform == DefaultsPlatform::kWindows, "the platform is Windows");
+        Check(probe.package_result && *probe.package_result == kDefaultsNoPackage,
+              "GetCurrentPackageFullName says the process is not packaged");
+        Check(resolution.candidates.size() == 1 && resolution.candidates[0].may_create &&
+                  resolution.candidates[0].path == (folder / L"Defaults.ini").wstring(),
+              "the one candidate is the roaming Defaults.ini, and it may be created");
+    } else {
+        Check(probe.platform == DefaultsPlatform::kWine && probe.wine_version == wine,
+              std::string("the platform is Wine ") + wine);
+        Check(!probe.package_result, "GetCurrentPackageFullName is not asked under Wine");
+        Check(!resolution.candidates.empty() && resolution.candidates.back().kind == DefaultsCandidateKind::kWinePrefix &&
+                  resolution.candidates.back().may_create &&
+                  resolution.candidates.back().path == (folder / L"Defaults.ini").wstring(),
+              "the last candidate is the prefix's roaming Defaults.ini, and it may be created");
+    }
     Check(fs::exists(folder) == before, "the roaming CameraUnlock folder is as it was");
 }
 

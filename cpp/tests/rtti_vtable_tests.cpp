@@ -7,6 +7,8 @@
 
 #include <iostream>
 
+#include "skips.h"
+
 // At global scope: the lookup builds ".?AV<name>@@", which an anonymous namespace
 // would change. Two classes defined together so their vtables sit side by side.
 class RttiProbeThreeSlots {
@@ -53,8 +55,18 @@ int RunRttiVtableTests() {
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     const uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
     const uintptr_t afterThird = reinterpret_cast<const uintptr_t*>(threeVtable)[3];
+#if defined(__clang__)
+    // clang-cl puts each vtable in a COMDAT section of its own, and in the linked program the
+    // word after this one is not an address in the module, so the count check below holds
+    // without proving the stop.
+    (void)afterThird;
+    (void)end;
+    cameraunlock::tests::Skip("the word after the three slots lies inside the module, so a bounds-only read runs on",
+                              "in a clang-cl build: the word after a vtable is not the next vtable's locator, as MSVC's build has it");
+#else
     Check(afterThird >= base && afterThird < end,
           "the word after the three slots lies inside the module, so a bounds-only read runs on");
+#endif
 
     cameraunlock::memory::VtableInfo info{};
     const bool found = cameraunlock::memory::FindVtableFromRTTI(

@@ -1,6 +1,10 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+#include "skips.h"
+#endif
+
 int RunAdsTests();
 int RunProtocolTests();
 int RunReceiverTests();
@@ -198,6 +202,9 @@ int main(int argc, char** argv) {
     failures += RunPluginConfigCanonicalTests();
 #endif
 
+#ifdef _WIN32
+    cameraunlock::tests::ReportSkips();
+#endif
     if (failures == 0) {
         std::cout << "All tests passed!\n";
         return 0;

@@ -28,8 +28,11 @@ void Check(bool cond, const std::string& name) {
 
 // The C++ port makes the Rust filter's float and double operations in the same order, so
 // on x64 it matches to the bit. A 32-bit MSVC build lands two cases 4.4e-16 and 8.9e-16
-// off ("every axis moving at once", "the heaviest amount").
-#if defined(_M_IX86)
+// off ("every axis moving at once", "the heaviest amount"). In the clang-cl build on Linux,
+// linked against the static UCRT that xwin fetches, atan2(0x1.48210ap-5, 0x1.ff85f6p-1) is
+// 0x1.484251782b7c9p-5 where glibc's, which the fixture agrees with, is 0x1.484251782b7cap-5,
+// and "the heaviest amount" lands 4.4e-16 off.
+#if defined(_M_IX86) || defined(__clang__)
 constexpr double kTolerance = 1e-12;
 #else
 constexpr double kTolerance = 0.0;

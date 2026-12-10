@@ -21,6 +21,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "skips.h"
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -259,6 +261,27 @@ std::vector<F> SweepValues(int random_count) {
     return values;
 }
 
+// Whether this C runtime's printf rounds a halfway digit away from zero, where std::to_chars
+// rounds it to even. The clang-cl build on Linux, linked against the static UCRT from SDK
+// 10.0.26100 that xwin fetches, does: there printf("%.0f", 2.5) is "3".
+bool PrintfRoundsHalfwayAway() {
+    char printed[8];
+    std::snprintf(printed, sizeof printed, "%.0f", 2.5);
+    return std::string(printed) == "3";
+}
+
+// Whether `value` lies exactly halfway between two numbers of `precision` significant digits.
+bool IsHalfway(double value, int precision) {
+    // Every finite double's decimal expansion ends within 767 significant digits.
+    char exact[1024];
+    std::snprintf(exact, sizeof exact, "%.800e", value);
+    std::string digits;
+    for (const char* c = exact; *c && *c != 'e'; ++c)
+        if (*c >= '0' && *c <= '9') digits += *c;
+    if (static_cast<int>(digits.size()) <= precision || digits[precision] != '5') return false;
+    return digits.find_first_not_of('0', precision + 1) == std::string::npos;
+}
+
 // Reading its own render gives the same bits for every value swept, and std::to_chars at
 // each precision writes what printf %.Ng writes in the C locale this process runs in.
 template <class F>
@@ -268,6 +291,8 @@ void TestSweep(const char* name, int random_count) {
     const int max_precision = std::is_same_v<F, float> ? 9 : 17;
     int round_trip_failures = 0;
     int printf_mismatches = 0;
+    const bool halfway_away = PrintfRoundsHalfwayAway();
+    int halfway_left_out = 0;
     for (F value : values) {
         const std::string text = codec.Render(value);
         const CodecParseResult<F> read = codec.Parse(text);
@@ -282,6 +307,10 @@ void TestSweep(const char* name, int random_count) {
             char printed[64];
             std::snprintf(printed, sizeof printed, "%.*g", precision, static_cast<double>(value));
             if (std::string(chars, written.ptr) != printed) {
+                if (halfway_away && IsHalfway(static_cast<double>(value), precision)) {
+                    ++halfway_left_out;
+                    continue;
+                }
                 if (++printf_mismatches <= 5) {
                     std::cout << "    " << HexBits(value) << " %." << precision << "g: to_chars "
                               << std::string(chars, written.ptr) << ", printf " << printed << "\n";
@@ -292,6 +321,13 @@ void TestSweep(const char* name, int random_count) {
     Check(round_trip_failures == 0, std::string(name) + ": " + std::to_string(values.size()) +
                                         " values read back from their render bit for bit (" +
                                         std::to_string(round_trip_failures) + " failed)");
+    if (halfway_left_out > 0) {
+        cameraunlock::tests::Skip(std::string(name) + ": " + std::to_string(halfway_left_out) +
+                                      " halfway values left out of the printf comparison",
+                                  "this C runtime's printf rounds a halfway digit away from zero "
+                                  "(printf(\"%.0f\", 2.5) is \"3\"), std::to_chars to even",
+                                  halfway_left_out);
+    }
     Check(printf_mismatches == 0, std::string(name) + ": std::to_chars general precision N equals printf %.Ng (" +
                                       std::to_string(printf_mismatches) + " differed)");
 }
