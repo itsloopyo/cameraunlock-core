@@ -367,13 +367,24 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
     // subobject can take a name of that shape for another class: Pacific Drive's
     // Default__LocalWhiteboardComponent makes one named
     // Default__LocalWhiteboardComponent of class Whiteboard, without
-    // RF_ClassDefaultObject. By name index, the class a class default of that
-    // name would be the default of, lower case as FNames compare ("" for any
-    // other name); nothing for a name that cannot be read (a wide one), whose
-    // object is left out.
+    // RF_ClassDefaultObject. A copy of a class default keeps its name and class:
+    // Subnautica 2's EnvironmentQueryManager holds copies of its query contexts'
+    // class defaults (Default__EnvQueryContext_Querier of class
+    // EnvQueryContext_Querier, flags 0x21, and one loaded with the level,
+    // 0x280021; read in the game 2026-12-10). A class default is made or loaded
+    // in its class's outer, so an object of that name and class anywhere else is
+    // left out, whether it is a copy or not, and counted in `elsewhere`. By name
+    // index, the class a class default of that name would be the default of,
+    // lower case as FNames compare ("" for any other name); nothing for a name
+    // that cannot be read (a wide one), whose object is left out.
     std::unordered_map<std::uint32_t, std::optional<std::string>> defaultOf;
     std::unordered_map<std::uint32_t, std::string> classNames;
-    const auto isDefault = [&](const std::uint8_t* raw) -> std::optional<bool> {
+    Objects named = objects;
+    named.header = h;
+    std::size_t elsewhere = 0;
+    bool lastElsewhere = false;
+    const auto isDefault = [&](std::uintptr_t obj, const std::uint8_t* raw) -> std::optional<bool> {
+        lastElsewhere = false;
         std::uint32_t nameIndex;
         std::memcpy(&nameIndex, raw + h.name, 4);
         auto known = defaultOf.find(nameIndex);
@@ -391,13 +402,19 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         const std::uint32_t classIndex = mem.Or0<std::uint32_t>(cls + h.name);
         auto className = classNames.find(classIndex);
         if (className == classNames.end()) className = classNames.emplace(classIndex, Lower(NameString(mem, objects.names, classIndex))).first;
-        return *known->second == className->second;
+        if (*known->second != className->second) return false;
+        if (named.Outer(obj) == named.Outer(cls)) return true;
+        lastElsewhere = true;
+        return std::nullopt;
     };
     objects.ForEach([&](std::uintptr_t obj) {
         std::uint8_t raw[kHeaderSpan];
         if (!mem.Read(obj, raw, sizeof raw)) return false;
-        const std::optional<bool> def = isDefault(raw);
-        if (!def) return false;
+        const std::optional<bool> def = isDefault(obj, raw);
+        if (!def) {
+            if (lastElsewhere) ++elsewhere;
+            return false;
+        }
         std::uintptr_t cls;
         std::memcpy(&cls, raw + h.cls, sizeof cls);
         for (std::size_t i = 0; i < spots.size(); ++i) {
@@ -415,6 +432,9 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
     });
     if (defaults < kMinDefaults) {
         why = "the engine has made " + std::to_string(defaults) + " class defaults, too few to read ObjectFlags off";
+        if (elsewhere)
+            why += ", and " + std::to_string(elsewhere) +
+                   " more objects are named and classed as class defaults outside their class's outer";
         notLoaded = true;
         return std::nullopt;
     }
@@ -442,7 +462,7 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         objects.ForEach([&](std::uintptr_t obj) {
             std::uint8_t raw[kHeaderSpan];
             if (!mem.Read(obj, raw, sizeof raw)) return false;
-            const std::optional<bool> def = isDefault(raw);
+            const std::optional<bool> def = isDefault(obj, raw);
             if (!def) return false;
             for (std::size_t i = 0; i < spots.size(); ++i) {
                 std::uint32_t word;
@@ -459,13 +479,11 @@ std::optional<ObjectHeader> FindObjectHeader(const Objects& objects, std::string
         std::snprintf(head, sizeof head, "; nearest is bit 0x%x at +0x%zx, which %zu objects stand against, first:", bit, spot,
                       against[best]);
         why += head;
-        Objects named = objects;
-        named.header = h;
         int shown = 0;
         objects.ForEach([&](std::uintptr_t obj) {
             std::uint8_t raw[kHeaderSpan];
             if (!mem.Read(obj, raw, sizeof raw)) return false;
-            const std::optional<bool> def = isDefault(raw);
+            const std::optional<bool> def = isDefault(obj, raw);
             std::uint32_t word;
             std::memcpy(&word, raw + spot, 4);
             if (!def || ((word & bit) != 0) == *def) return false;

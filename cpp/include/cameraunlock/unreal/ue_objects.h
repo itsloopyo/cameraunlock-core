@@ -112,7 +112,8 @@ struct Objects {
 // NamePrivate are where every object's class's class is one object, itself,
 // named "Class"; ObjectFlags and RF_ClassDefaultObject are the dword and the
 // bit set on every class default (an object named "Default__" and its own
-// class's name) and on no other object, and
+// class's name, in its class's outer) and on no other object (an object so
+// named and classed elsewhere is left out), and
 // RF_ArchetypeObject the other bit every class default carries and no native
 // class does, or, in an engine that makes its class defaults without it, the
 // stock 0x20 when RF_ClassDefaultObject is the stock 0x10 and no native class

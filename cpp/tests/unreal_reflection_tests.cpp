@@ -628,6 +628,15 @@ private:
                                                          Cls("LocalWhiteboardComponent", engine, object), engine, 0x40);
         obj["whiteboardSubobject"] = NewObject("Default__LocalWhiteboardComponent", Cls("Whiteboard", engine, object), whiteboardOwner, 0x40);
         arena.Put<std::uint32_t>(obj["whiteboardSubobject"] + kHeaderFlags, kPublic | kArchetype | kDefaultSubObject);
+        // Subnautica 2: the EnvironmentQueryManager in a level holds a copy of a
+        // query context's class default, with its name and class, RF_Public and
+        // RF_ArchetypeObject (0x21) and no RF_ClassDefaultObject (read in the
+        // game, 2026-12-10).
+        const std::uintptr_t querier = Cls("EnvQueryContext_Querier", engine, object);
+        NewObject("Default__EnvQueryContext_Querier", querier, engine, 0x40);
+        const std::uintptr_t queryManager = NewObject("EnvironmentQueryManager", Cls("EnvQueryManager", engine, object), obj["pawn"], 0x40);
+        obj["copiedClassDefault"] = NewObject("Default__EnvQueryContext_Querier", querier, queryManager, 0x40);
+        arena.Put<std::uint32_t>(obj["copiedClassDefault"] + kHeaderFlags, kPublic | kArchetype);
         BuildArray();
         for (std::uintptr_t fn : {processEvent, pastTheEnd_}) {
             const std::uintptr_t disp = fn + 13;
@@ -910,10 +919,14 @@ void TestClassDefaultsWithoutArchetype() {
 }
 
 // A default subobject named like a class default of another class (Pacific
-// Drive's Default__LocalWhiteboardComponent of class Whiteboard) is no class
-// default: the header is still found, and the subobject is not taken for one.
+// Drive's Default__LocalWhiteboardComponent of class Whiteboard), and a copy of
+// a class default outside its class's package (Subnautica 2's
+// EnvironmentQueryManager), are no class defaults: the header is still found,
+// and neither is taken for one. An object named and classed as a class default
+// away from its class's package is left out of the reading whatever its flags,
+// so one that does carry RF_ClassDefaultObject is no obstacle either.
 void TestSubobjectNamedLikeClassDefault() {
-    std::cout << "  -- default subobject named Default__<another class>\n";
+    std::cout << "  -- objects named Default__<a class> that are no class default\n";
     for (const Generation* g : {&kUE427, &kUE5, &kCasePreserving}) {
         World w(*g);
         const ReflectionDiscoveryResult r = DiscoverReflection(w.arena, w.arena.module, w.arena);
@@ -923,6 +936,14 @@ void TestSubobjectNamedLikeClassDefault() {
         CHECK(r.found->objects.header.classDefault == kClassDefault);
         CHECK(r.found->objects.header.archetype == kArchetype);
         CHECK(!r.found->objects.IsClassDefault(w.obj["whiteboardSubobject"]));
+        CHECK(!r.found->objects.IsClassDefault(w.obj["copiedClassDefault"]));
+
+        World flagged(*g);
+        flagged.arena.Put<std::uint32_t>(flagged.obj["copiedClassDefault"] + kHeaderFlags, kPublic | kClassDefault | kArchetype);
+        const ReflectionDiscoveryResult f = DiscoverReflection(flagged.arena, flagged.arena.module, flagged.arena);
+        if (!f.found) std::cout << "     " << g->label << " with the copy flagged stopped at " << StageName(f.reached) << ": " << f.why << "\n";
+        CHECK(f.found.has_value());
+        if (f.found) CHECK(f.found->objects.header.classDefault == kClassDefault);
     }
 }
 
