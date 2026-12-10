@@ -9,7 +9,7 @@
 # Sync-HeadstartCatalogPin starts Pin after it and waits for the catalog to list the version.
 #
 # The catalog also names Headstart's own newest release, which installed copies update to.
-# Headstart's release workflow calls Sync-HeadstartAppPin once its release is out.
+# Headstart's Promote workflow (promote.yml) calls Sync-HeadstartAppPin once its release is out.
 #
 # Both take a token for the catalog repo. In release-mod.yml that is CAMERAUNLOCK_CATALOG_TOKEN,
 # a fine-grained token with Actions: write and Contents: read on the catalog repo only. A dev
