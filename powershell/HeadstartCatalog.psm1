@@ -9,7 +9,8 @@
 # Sync-HeadstartCatalogPin starts Pin after it and waits for the catalog to list the version.
 #
 # The catalog also names Headstart's own newest release, which installed copies update to.
-# Headstart's Promote workflow (promote.yml) calls Sync-HeadstartAppPin once its release is out.
+# Headstart's Promote workflow (promote.yml) calls Sync-HeadstartAppPin once its release is out,
+# and Sync-HeadstartContentPin once a content release is.
 #
 # Both take a token for the catalog repo. In release-mod.yml that is CAMERAUNLOCK_CATALOG_TOKEN,
 # a fine-grained token with Actions: write and Contents: read on the catalog repo only. A dev
@@ -185,6 +186,13 @@ function Get-HeadstartPinnedApp {
     return $app.Value.version
 }
 
+# Headstart's content release the served catalog names, as "<app> revision <n>", or $null.
+function Get-HeadstartPinnedContent {
+    $content = (Get-ServedCatalog).PSObject.Properties['content']
+    if (-not $content) { return $null }
+    return "$($content.Value.app) revision $($content.Value.revision)"
+}
+
 # Starts the catalog's Pin workflow, follows that run and waits for the served catalog to list
 # <Version> on <Channel>. Throws when Pin fails or the catalog does not come to list it. The
 # release is already out by then, so every failure says how to pin it again by hand.
@@ -212,16 +220,31 @@ function Sync-HeadstartAppPin {
     Sync-CatalogPin -Version $Version -Token $Token
 }
 
-# With <Repo> and <Channel> the version is that package's; without them, Headstart's own.
+# The same for Headstart's content release <Revision> for its version <App>: waits for the served
+# catalog to name it.
+function Sync-HeadstartContentPin {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$App,
+        [Parameter(Mandatory)][int]$Revision,
+        [Parameter(Mandatory)][string]$Token
+    )
+
+    Sync-CatalogPin -Version "$App revision $Revision" -Token $Token -Content
+}
+
+# With <Repo> and <Channel> the version is that package's; with -Content, that of Headstart's
+# content; without any of them, Headstart's own.
 function Sync-CatalogPin {
     param(
         [Parameter(Mandatory)][string]$Version,
         [Parameter(Mandatory)][string]$Token,
         [string]$Repo,
-        [string]$Channel
+        [string]$Channel,
+        [switch]$Content
     )
 
-    $Where = if ($Repo) { "on its $Channel channel for $Repo" } else { "as Headstart's own release" }
+    $Where = if ($Repo) { "on its $Channel channel for $Repo" } elseif ($Content) { "as Headstart's content" } else { "as Headstart's own release" }
 
     $api = "https://api.github.com/repos/$script:CatalogRepo/actions"
     $actions = "https://github.com/$script:CatalogRepo/actions"
@@ -262,7 +285,7 @@ function Sync-CatalogPin {
     $deadline = [DateTime]::UtcNow.AddMinutes(5)
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
-            $pinned = if ($Repo) { Get-HeadstartPinnedVersion -Repo $Repo -Channel $Channel } else { Get-HeadstartPinnedApp }
+            $pinned = if ($Repo) { Get-HeadstartPinnedVersion -Repo $Repo -Channel $Channel } elseif ($Content) { Get-HeadstartPinnedContent } else { Get-HeadstartPinnedApp }
             $failure = $null
         } catch {
             # Pages deploys the Pin run's push a little after it; a fetch that keeps failing runs into the deadline.
@@ -279,4 +302,4 @@ function Sync-CatalogPin {
     throw "Pin succeeded but $script:CatalogUrl did not list $Version $Where within 5 minutes ($last). Check the catalog repo's Pages deployment at $actions. $recover"
 }
 
-Export-ModuleMember -Function New-HeadstartDevManifest, Test-HeadstartPackage, Sync-HeadstartCatalogPin, Sync-HeadstartAppPin
+Export-ModuleMember -Function New-HeadstartDevManifest, Test-HeadstartPackage, Sync-HeadstartCatalogPin, Sync-HeadstartAppPin, Sync-HeadstartContentPin
