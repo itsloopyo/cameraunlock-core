@@ -114,6 +114,27 @@ Reg OurStatusBits() {
 }
 constexpr Reg kSingleStepStatus = 0x4000;
 constexpr DWORD kTrapFlag = 0x100;
+// Dr7's local and global enable bits of the four registers.
+constexpr Reg kEnableBits = 0xFF;
+
+bool CarriesDebugRegisters(const CONTEXT& context) {
+    return (context.ContextFlags & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS;
+}
+
+// Set before the handler is registered: ntdll exports wine_get_version under Wine only.
+std::atomic<bool> g_wine{false};
+
+// Whether a record that carries the debug registers holds this thread's. Under Wine
+// (Proton 10, 11 and Experimental), a thread whose registers were set by SetThreadContext
+// from another thread (the arming pass) stops with Dr0 to Dr7 reading zero in the record;
+// one that set its own reads them. A breakpoint cannot fire while Dr7 enables nothing, so
+// under Wine such a record, short of a single step, does not hold them. Wine applies what
+// the record holds when the thread goes on, as Windows does.
+bool HoldsThreadsRegisters(const CONTEXT& context) {
+    if (!CarriesDebugRegisters(context)) return false;
+    if (!g_wine.load(std::memory_order_acquire)) return true;
+    return (context.Dr7 & kEnableBits) != 0 || (context.EFlags & kTrapFlag) != 0;
+}
 
 void Run(Handler handler, CONTEXT& context) {
     const auto record = [](const char* what) {
@@ -137,14 +158,21 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     // Dr6 names the register that stopped the thread when the record carries
     // the debug registers; a thread whose registers lag a move stops at an
     // address no slot holds any more, and is ours all the same.
-    const bool statusKnown = (context.ContextFlags & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS;
+    const bool statusKnown = HoldsThreadsRegisters(context);
+    // Under Wine, a record that carries the debug registers but not the thread's
+    // (HoldsThreadsRegisters) is still written back, since what it holds is applied
+    // when the thread goes on.
+    const bool unshown = CarriesDebugRegisters(context) && !statusKnown;
+    // Under Wine, Dr6 can be the copy from before the arming pass even where Dr7 shows
+    // registers the game set itself, so the address decides as well.
+    const bool byAddress = !statusKnown || g_wine.load(std::memory_order_acquire);
     const bool trapFlag = (context.EFlags & kTrapFlag) != 0;
     // Dr6 keeps its bits until someone clears them, so the trap flag
     // says whether the single step is this one.
     const bool steppedToo = statusKnown && (context.Dr6 & kSingleStepStatus) != 0 && trapFlag;
     // Register 1 stopped the thread: Dr6 says so where it is known; without it,
     // a step the game's trap flag took to the same address is the game's.
-    const bool register1 = statusKnown ? (context.Dr6 & (Reg(1) << kReturnRegister)) != 0 : !trapFlag;
+    const bool register1 = (statusKnown && (context.Dr6 & (Reg(1) << kReturnRegister)) != 0) || (byAddress && !trapFlag);
     bool returned = false;
     if (register1 && t_returnAt != 0 && ip == t_returnAt) {
         const Handler handler = t_returnHandler;
@@ -152,12 +180,12 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
         t_returnHandler = nullptr;
         // A record without the debug registers cannot clear register 1, which
         // stops the thread here again until a record that has them does.
-        if (statusKnown) Write(context, kReturnRegister, 0);
+        if (statusKnown || unshown) Write(context, kReturnRegister, 0);
         else t_staleReturnAt = ip;
         Run(handler, context);
         returned = true;
     } else if (register1 && t_staleReturnAt != 0 && ip == t_staleReturnAt) {
-        if (statusKnown) {
+        if (statusKnown || unshown) {
             Write(context, kReturnRegister, 0);
             t_staleReturnAt = 0;
         }
@@ -169,7 +197,7 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     for (Slot& slot : g_slots) {
         if (!slot.used.load(std::memory_order_acquire)) continue;
         if (ip == slot.address.load(std::memory_order_acquire)) hit = &slot;
-        if (!statusKnown && (hit == &slot || ip == slot.former.load(std::memory_order_acquire))) ours = true;
+        if (byAddress && (hit == &slot || ip == slot.former.load(std::memory_order_acquire))) ours = true;
     }
     if (!ours && !returned) return EXCEPTION_CONTINUE_SEARCH;
     // A slot on the same instruction as a return breakpoint fires too.
@@ -181,7 +209,7 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     context.EFlags |= kResumeFlag;
     // A record without the debug registers would write back registers it never
     // read, over whatever else uses them; the arming pass reaches this thread.
-    if (statusKnown) {
+    if (statusKnown || unshown) {
         context.Dr6 &= ~OurStatusBits();
         // The thread resumes with the debug registers this record holds, which
         // predate a move made meanwhile; the arming pass catches a move made
@@ -252,6 +280,7 @@ void Set(int slot, std::uintptr_t address, Handler handler) {
     }
     try {
         std::call_once(g_started, [] {
+            g_wine.store(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr, std::memory_order_release);
             if (!AddVectoredExceptionHandler(1, OnException))
                 throw std::runtime_error("breakpoint: the vectored exception handler did not register (" + std::to_string(GetLastError()) + ")");
             std::thread([] {
@@ -294,9 +323,12 @@ std::uint64_t Hits(int slot) {
 void OnReturn(CONTEXT& context, std::uintptr_t at, Handler handler) {
     if (at == 0 || !handler) throw std::invalid_argument("breakpoint: a return breakpoint needs an address and a handler");
     // Written back without them, the record would put registers it never read over every other slot.
-    if ((context.ContextFlags & CONTEXT_DEBUG_REGISTERS) != CONTEXT_DEBUG_REGISTERS)
+    if (!CarriesDebugRegisters(context))
         throw std::invalid_argument("breakpoint: OnReturn needs a context that carries the debug registers");
     if (!TakeRegister1(kOnReturn)) throw std::logic_error("breakpoint: OnReturn shares debug register 1 with slot 3, which this process uses");
+    // Under Wine the record may hold none of the thread's registers, and writing register 1
+    // alone would put the slots' registers back to zero when the thread goes on.
+    if (!HoldsThreadsRegisters(context)) WriteSlots(context);
     // A return breakpoint still pending (its call never came back the usual
     // way) is replaced.
     t_returnAt = at;

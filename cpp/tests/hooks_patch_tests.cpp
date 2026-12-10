@@ -446,9 +446,12 @@ void HookOrPoint() {
 
 // ---- debug-register breakpoints, with the code left as it is
 
-int g_stopped = 0;
-int g_inner = 0;
-std::uintptr_t g_returnTo = 0;
+// Volatile: the handlers write them from the exception dispatcher, inside a call the
+// compiler can see does not touch them. clang-cl otherwise keeps a check of g_stopped
+// across Stopped2(2, 3) at the value it had before the call.
+volatile int g_stopped = 0;
+volatile int g_inner = 0;
+volatile std::uintptr_t g_returnTo = 0;
 __declspec(noinline) int Stopped1(int a, int b) {
     g_sink = g_sink + 1;
     return a * 10 + b;
@@ -621,7 +624,7 @@ void FourthSlot() {
 
 // ---- OnReturn, in a process of its own
 
-int g_returned = 0;
+volatile int g_returned = 0;
 void ReturnSeen(CONTEXT& context) {
     ++g_returned;
 #ifdef _WIN64
