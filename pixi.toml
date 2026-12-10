@@ -325,3 +325,30 @@ nodejs = ">=20.12"
 # For java/. 25 is the runtime the one Java agent mod's game ships (Project Zomboid 42), and
 # build-java compiles for 25 with it.
 openjdk = ">=25,<26"
+
+# Linux: the C++ suite is cross-compiled by clang-cl and lld-link against the MSVC CRT and Windows
+# SDK that fetch-xwin puts in ~/.local/share/xwin (cpp/cmake/clang-cl-xwin.cmake), into
+# cpp/build-test-linux, and ctest runs each test under Wine through scripts/wine-run.sh. HeadStart's
+# Linux backends build this code the same way and run it inside games under Proton.
+[target.linux-64.dependencies]
+clang = "==23.1.5"
+lld = "==23.1.5"
+llvm-tools = "==23.1.5"
+cmake = "==4.5.1"
+ninja = "==1.13.2"
+# Held at builds published more than two weeks before this was locked, which clang and cmake would
+# otherwise pull in at their newest.
+llvm-openmp = "==23.1.6"
+libssh2 = { version = "==1.11.1", build = "h6154650_1" }
+
+[target.linux-64.tasks]
+# Accepts Microsoft's licence for the C runtime and SDK it downloads (scripts/fetch-xwin.sh).
+fetch-xwin = "bash scripts/fetch-xwin.sh"
+build-cpp = "cmake -S cpp -B cpp/build-test-linux -G \"Ninja Multi-Config\" \"-DCMAKE_TOOLCHAIN_FILE=$PIXI_PROJECT_ROOT/cpp/cmake/clang-cl-xwin.cmake\" \"-DCMAKE_CROSSCOMPILING_EMULATOR=$PIXI_PROJECT_ROOT/scripts/wine-run.sh\" \"-DCMAKE_C_COMPILER_LAUNCHER=$PIXI_PROJECT_ROOT/scripts/clang-cl-launcher.sh\" \"-DCMAKE_CXX_COMPILER_LAUNCHER=$PIXI_PROJECT_ROOT/scripts/clang-cl-launcher.sh\" -DCAMERAUNLOCK_BUILD_HOOKS=ON -DCAMERAUNLOCK_BUILD_DISCOVERY=ON -DCAMERAUNLOCK_BUILD_UNREAL=ON -DCAMERAUNLOCK_BUILD_RE_ENGINE=ON -DCAMERAUNLOCK_BUILD_REFRAMEWORK=ON -DCAMERAUNLOCK_BUILD_C=ON && cmake --build cpp/build-test-linux --config Release && cmake --build cpp/build-test-linux --config Debug --target cameraunlock_headers_strict"
+# Makes the Wine prefix once and says which Wine the tests run under.
+wine-prefix = "bash scripts/wine-run.sh --init"
+test-cpp = { cmd = "ctest --test-dir cpp/build-test-linux -C Release --output-on-failure", depends-on = ["build-cpp", "wine-prefix"] }
+# The parts of check that run on Linux. The rest call powershell or dotnet, or build the conformance
+# harnesses and the Java library with the default CMake generator, run them from Release/*.exe and
+# run Java with a ';' classpath, and are run by check on Windows.
+check = { cmd = "echo 'check on Linux left out: test-config-descriptor, test-jvm-site-config, vectors, test-java, build-debug, test-quick, test-framework-net472, test-powershell-soak, test-powershell-release, test-sync-core-notices, test-powershell-differential-gate, test-install. Run pixi run check on Windows for those.'", depends-on = ["check-config-schema", "check-config-format", "check-canonical-ini-js", "check-doc-examples", "test-validate-manifest", "test-generate-readme", "validate-games", "test-cpp"] }
