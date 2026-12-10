@@ -46,6 +46,30 @@ const char* CheckedWriteStepName(CheckedWriteStep step) {
 namespace cameraunlock {
 namespace {
 
+// Wine's ReplaceFileW, failing on another program's handle opened without FILE_SHARE_DELETE,
+// leaves an empty rfbXXXX.tmp of its own beside the target (seen under Proton 11). Opening the
+// target for DELETE fails with the same sharing violation and leaves nothing, so under Wine the
+// writer asks that first. A handle opened between the two still leaves one. ntdll exports
+// wine_get_version under Wine only.
+DWORD TargetHeldUnderWine(const std::wstring& target) {
+#if defined(_WIN32)
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (!wine) return 0;
+    const HANDLE file = CreateFileW(target.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+        return 0;
+    }
+    const DWORD error = GetLastError();
+    return error == ERROR_SHARING_VIOLATION ? error : 0;
+#else
+    // The WebAssembly build's host answers the Win32 calls, and has no GetProcAddress.
+    (void)target;
+    return 0;
+#endif
+}
+
 struct Snapshot {
     bool exists = false;
     std::string bytes;
@@ -150,6 +174,7 @@ public:
 
             creating = !second.exists;
             error = Before(CheckedWriteStep::Commit, target_);
+            if (error == 0 && !creating) error = TargetHeldUnderWine(target_);
             if (error == 0) {
                 const BOOL done =
                     creating ? MoveFileExW(temporary_.c_str(), target_.c_str(), MOVEFILE_WRITE_THROUGH)
