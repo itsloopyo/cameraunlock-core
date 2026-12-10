@@ -313,6 +313,22 @@ bool PlanEdits(const std::string& bytes, const std::vector<IniEdit>& edits,
     return true;
 }
 
+constexpr char kUtf8Mark[] = "\xEF\xBB\xBF";
+
+// Wine's GetPrivateProfileStringA reads a UTF-8 byte order mark as a mark, so a header right
+// behind it opens its section, where Windows' reads that line as no header at all
+// (cpp/tests/win32_profile_semantics_tests.cpp). Appended for Windows, the stamp would land in
+// a second block of that section, which Wine does not read, and the migration would run again
+// at every launch. Under Wine such a file is edited as Wine reads it; any other file both
+// read alike. ntdll exports wine_get_version under Wine only.
+bool MarkOpensASectionUnderWine(const std::string& bytes) {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (!wine || bytes.compare(0, 3, kUtf8Mark) != 0) return false;
+    size_t i = 3;
+    while (i < bytes.size() && IsSpaceOrTab(bytes[i])) ++i;
+    return i < bytes.size() && bytes[i] == '[';
+}
+
 // Sets the given keys and touches nothing else. Rewriting the whole file through
 // Save() would keep the values but lose the comments, the ordering and any key
 // this build does not know about, which is most of what a user has actually
@@ -347,16 +363,22 @@ bool ApplyIniEdits(const char* path, const std::vector<IniEdit>& edits, std::str
         return false;
     }
 
+    // EditIni keeps a mark at offset 0 as it found it, and reads the line behind it.
+    const bool mark = MarkOpensASectionUnderWine(original);
+    const std::string body = mark ? original.substr(3) : original;
     std::vector<cameraunlock::IniEdit> batch;
-    if (!PlanEdits(original, edits, batch, error)) return false;
-    const cameraunlock::IniEditResult edited = cameraunlock::EditIni(ToEditorView(original), batch);
+    if (!PlanEdits(body, edits, batch, error)) return false;
+    const cameraunlock::IniEditResult edited =
+        cameraunlock::EditIni((mark ? kUtf8Mark : "") + ToEditorView(body), batch);
     if (!edited.Succeeded()) {
         error = DescribeRefusal(edited);
         return false;
     }
+    const std::string candidate =
+        mark ? kUtf8Mark + FromEditorView(edited.bytes.substr(3)) : FromEditorView(edited.bytes);
 
     const cameraunlock::CheckedWriteResult written =
-        cameraunlock::WriteFileChecked(widePath, original, FromEditorView(edited.bytes));
+        cameraunlock::WriteFileChecked(widePath, original, candidate);
     if (!written.Committed()) {
         error = DescribeWriteFailure(path, written);
         return false;

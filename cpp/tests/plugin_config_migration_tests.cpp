@@ -19,6 +19,10 @@
 #include <string>
 #include <vector>
 
+#include <windows.h>
+
+#include "skips.h"
+
 namespace {
 
 int g_failures = 0;
@@ -570,36 +574,49 @@ void TestRepeatedSectionStampsTheFirst() {
         "WorldSpaceYaw=true\n");
 }
 
-// GetPrivateProfileStringA reads a UTF-8 byte order mark as part of the first line, so
-// a header right behind it is not a header and the keys under it belong to no section.
-// The stamp goes in a [General] the reader can see, appended at the end.
+// Windows' GetPrivateProfileStringA reads a UTF-8 byte order mark as part of the first
+// line, so a header right behind it is not a header and the keys under it belong to no
+// section. The stamp goes in a [General] the reader can see, appended at the end. Wine's
+// reads the mark as a mark and the header behind it, so under Wine the stamp goes into
+// that section.
 void TestBomHidesTheFirstHeader() {
+    const bool wine = cameraunlock::tests::UnderWine();
     CheckRe8Migration(
         "plugin_config_migration_bom_header.ini",
         "\xEF\xBB\xBF[General]\r\n"
         "AutoEnable=true\r\n"
         "[Position]\r\n"
         "InvertX=true\r\n",
-        "\xEF\xBB\xBF[General]\r\n"
-        "AutoEnable=true\r\n"
-        "[Position]\r\n"
-        "InvertX=false\r\n"
-        "\r\n"
-        "[General]\r\n"
-        "ConfigVersion=1\r\n");
+        wine ? "\xEF\xBB\xBF[General]\r\n"
+               "AutoEnable=true\r\n"
+               "ConfigVersion=1\r\n"
+               "[Position]\r\n"
+               "InvertX=false\r\n"
+             : "\xEF\xBB\xBF[General]\r\n"
+               "AutoEnable=true\r\n"
+               "[Position]\r\n"
+               "InvertX=false\r\n"
+               "\r\n"
+               "[General]\r\n"
+               "ConfigVersion=1\r\n");
     CheckRe8Migration(
         "plugin_config_migration_bom_indented_header.ini",
         "\xEF\xBB\xBF  [General]\n"
         "AutoEnable=true\n"
         "[Position]\n"
         "InvertX=true\n",
-        "\xEF\xBB\xBF  [General]\n"
-        "AutoEnable=true\n"
-        "[Position]\n"
-        "InvertX=false\n"
-        "\n"
-        "[General]\n"
-        "ConfigVersion=1\n");
+        wine ? "\xEF\xBB\xBF  [General]\n"
+               "AutoEnable=true\n"
+               "ConfigVersion=1\n"
+               "[Position]\n"
+               "InvertX=false\n"
+             : "\xEF\xBB\xBF  [General]\n"
+               "AutoEnable=true\n"
+               "[Position]\n"
+               "InvertX=false\n"
+               "\n"
+               "[General]\n"
+               "ConfigVersion=1\n");
 }
 
 // A file holding nothing but the mark. The new [General] must not land right behind it.
