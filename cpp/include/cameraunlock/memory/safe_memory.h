@@ -74,16 +74,120 @@ inline int MemoryFaultFilter(const EXCEPTION_POINTERS* e) {
     return AccessViolationFilter(code);
 }
 
+namespace detail {
+
+#if defined(__clang__)
+// clang-cl (the Linux cross build, native/cmake/clang-cl-xwin.cmake) guards only the real calls
+// made in a __try: a fault in the block's own instructions - a load, a store, or an intrinsic
+// such as memcpy, memset or _Interlocked* - passes the handler by and takes the game down (a
+// 32-bit BioShock Remastered under Proton, 2026-12-10). -fasync-exceptions guards the whole
+// block on x64 but not on x86, and makes catch (...) take access violations, which MSVC's /EHsc
+// does not. So a guarded access is made in a callee reached through a pointer clang cannot see
+// through, and the fault lands inside a real call. MSVC guards the whole block, and the macros
+// below give it the plain expression, unchanged.
+inline void* (__cdecl* const volatile g_copy)(void*, const void*, std::size_t) = ::memcpy;
+inline int (__cdecl* const volatile g_compare)(const void*, const void*, std::size_t) = ::memcmp;
+
+// A scalar or pointer is read and written in one access, as MSVC's inline copy of it was: on
+// x86 a plain uint64_t or double load could be two 4-byte loads, and another thread's write could
+// tear it. Values pass by pointer, never by value or as a return: on x86 a float or double
+// returned goes through the x87 stack, which quiets a signalling NaN (the bits read are not the
+// bits stored) or, where the game has unmasked invalid operations, raises an exception
+// MemoryFaultFilter does not take.
+template <typename T>
+void LoadFrom(const T* at, T* out) {
+    if constexpr (std::is_scalar_v<T> && sizeof(T) <= sizeof(std::uint64_t)) {
+        __atomic_load(at, out, __ATOMIC_RELAXED);
+    } else {
+        *out = *at;
+    }
+}
+
+template <typename T>
+void StoreTo(T* at, const T* value) {
+    if constexpr (std::is_scalar_v<T> && sizeof(T) <= sizeof(std::uint64_t)) {
+        __atomic_store(at, const_cast<T*>(value), __ATOMIC_RELAXED);
+    } else {
+        *at = *value;
+    }
+}
+
+template <typename T>
+inline void (__cdecl* const volatile g_load)(const T*, T*) = &LoadFrom<T>;
+
+template <typename T>
+inline void (__cdecl* const volatile g_store)(T*, const T*) = &StoreTo<T>;
+
+template <typename T>
+void SehLoadInto(const volatile T* at, std::remove_cv_t<T>* out) {
+    using U = std::remove_cv_t<T>;
+    g_load<U>(const_cast<const U*>(at), out);
+}
+
+template <typename T, typename V>
+void SehStore(volatile T* at, const V& value) {
+    using U = std::remove_cv_t<T>;
+    const U stored = value;
+    g_store<U>(const_cast<U*>(at), &stored);
+}
+#endif
+
+}  // namespace detail
+
+// For a load, store or copy written straight inside a __try, so a fault in it reaches the
+// handler in the Linux build too (detail, above). Under MSVC each is the plain expression.
+// CU_SEH_LOAD(p) reads *p, CU_SEH_STORE(p, v) does *p = v, CU_SEH_MEMCPY(to, from, n) copies,
+// CU_SEH_MEMCMP(a, b, n) compares; a field is CU_SEH_LOAD(&obj->field). Anything else in a __try
+// that touches engine memory (an interlocked operation, say) belongs in a function the block
+// calls, under __clang__ only. scripts/seh-guard-check.mjs looks for what is left raw.
+#if defined(__clang__)
+// A statement expression, so the value read lands in the caller's frame and is never a return
+// value (LoadFrom). One nested in another's argument declares its names in a scope of its own.
+#define CU_SEH_LOAD(p)                                                                       \
+    (__extension__({                                                                         \
+        auto* const cu_seh_at = (p);                                                         \
+        ::std::remove_cv_t<::std::remove_pointer_t<decltype(cu_seh_at)>> cu_seh_value;      \
+        ::cameraunlock::memory::detail::SehLoadInto(cu_seh_at, &cu_seh_value);              \
+        cu_seh_value;                                                                        \
+    }))
+#define CU_SEH_STORE(p, v) (::cameraunlock::memory::detail::SehStore((p), (v)))
+#define CU_SEH_MEMCPY(to, from, n) ((void)::cameraunlock::memory::detail::g_copy((to), (from), (n)))
+#define CU_SEH_MEMCMP(a, b, n) (::cameraunlock::memory::detail::g_compare((a), (b), (n)))
+#else
+#define CU_SEH_LOAD(p) (*(p))
+#define CU_SEH_STORE(p, v) (*(p) = (v))
+#define CU_SEH_MEMCPY(to, from, n) ((void)std::memcpy((to), (from), (n)))
+#define CU_SEH_MEMCMP(a, b, n) (std::memcmp((a), (b), (n)))
+#endif
+
 /// memcpy under MemoryFaultFilter, with no staging: a fault part way through
 /// leaves `to` holding the bytes copied before it. False on a fault.
 inline bool GuardedMemcpy(void* to, const void* from, std::size_t n) {
     __try {
-        std::memcpy(to, from, n);
+        CU_SEH_MEMCPY(to, from, n);
         return true;
     } __except (MemoryFaultFilter(GetExceptionInformation())) {
         return false;
     }
 }
+
+#if defined(__clang__)
+namespace detail {
+// SafeRead's read of a scalar or pointer, in one access (LoadFrom). `out` is written only when
+// the read did not fault.
+template <typename T>
+bool GuardedLoad(std::uintptr_t addr, T& out) {
+    __try {
+        T value;
+        g_load<T>(reinterpret_cast<const T*>(addr), &value);
+        out = value;
+        return true;
+    } __except (MemoryFaultFilter(GetExceptionInformation())) {
+        return false;
+    }
+}
+}  // namespace detail
+#endif
 
 /// Copies a trivially-copyable value out of `addr`. False on access violation,
 /// with `out` left untouched.
@@ -98,6 +202,13 @@ template <typename T>
 bool SafeRead(std::uintptr_t addr, T& out) {
     static_assert(std::is_trivially_copyable<T>::value,
                   "SafeRead target must be trivially copyable");
+#if defined(__clang__)
+    // A scalar in one access (detail::LoadFrom); the CRT memcpy the copy below calls here
+    // could read a uint64_t on x86 as two halves.
+    if constexpr (std::is_scalar_v<T> && sizeof(T) <= sizeof(std::uint64_t)) {
+        return detail::GuardedLoad(addr, out);
+    }
+#endif
     alignas(T) unsigned char staging[sizeof(T)];
     if (!GuardedMemcpy(staging, reinterpret_cast<const void*>(addr), sizeof(T))) return false;
     std::memcpy(&out, staging, sizeof(T));
@@ -120,7 +231,7 @@ bool SafeWrite(std::uintptr_t addr, const T& in) {
     static_assert(std::is_trivially_copyable<T>::value,
                   "SafeWrite target must be trivially copyable");
     __try {
-        *reinterpret_cast<T*>(addr) = in;
+        CU_SEH_STORE(reinterpret_cast<T*>(addr), in);
         return true;
     } __except (MemoryFaultFilter(GetExceptionInformation())) {
         return false;

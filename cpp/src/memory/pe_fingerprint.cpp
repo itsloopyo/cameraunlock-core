@@ -27,20 +27,20 @@ bool ReadPeFingerprint(void* moduleBase, PeFingerprint& out) {
     if (!moduleBase) return false;
     const auto base = reinterpret_cast<const std::uint8_t*>(moduleBase);
     __try {
-        if (*reinterpret_cast<const std::uint16_t*>(base) != 0x5A4Du /* "MZ" */) {
+        if (CU_SEH_LOAD(reinterpret_cast<const std::uint16_t*>(base)) != 0x5A4Du /* "MZ" */) {
             return false;
         }
-        const auto e_lfanew = *reinterpret_cast<const std::uint32_t*>(base + 0x3c);
+        const auto e_lfanew = CU_SEH_LOAD(reinterpret_cast<const std::uint32_t*>(base + 0x3c));
         const std::uint8_t* nt = base + e_lfanew;
-        if (*reinterpret_cast<const std::uint32_t*>(nt) != 0x00004550u /* "PE\0\0" */) {
+        if (CU_SEH_LOAD(reinterpret_cast<const std::uint32_t*>(nt)) != 0x00004550u /* "PE\0\0" */) {
             return false;
         }
         // COFF FileHeader at nt+4 (TimeDateStamp at +4 within).
         // PE32+ optional header at nt+0x18 (SizeOfImage @+0x38, CheckSum @+0x40).
-        out.TimeDateStamp = *reinterpret_cast<const std::uint32_t*>(nt + 4 + 4);
+        out.TimeDateStamp = CU_SEH_LOAD(reinterpret_cast<const std::uint32_t*>(nt + 4 + 4));
         const std::uint8_t* opt = nt + 4 + 20;
-        out.SizeOfImage   = *reinterpret_cast<const std::uint32_t*>(opt + 0x38);
-        out.CheckSum      = *reinterpret_cast<const std::uint32_t*>(opt + 0x40);
+        out.SizeOfImage   = CU_SEH_LOAD(reinterpret_cast<const std::uint32_t*>(opt + 0x38));
+        out.CheckSum      = CU_SEH_LOAD(reinterpret_cast<const std::uint32_t*>(opt + 0x40));
         return true;
     } __except (MemoryFaultFilter(GetExceptionInformation())) {
         return false;
