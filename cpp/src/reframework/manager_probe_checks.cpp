@@ -20,8 +20,10 @@
 #include <iterator>
 
 namespace cameraunlock::reframework {
+namespace {
 
-static struct {
+// Named, as clang-cl refuses a static data member (MAX_GUI_PROBES) in an unnamed struct.
+struct ProbeState {
     ::reframework::API::Method* getGlobalSpeed = nullptr;
 
     // Discovered checks - each is a method whose value indicates non-gameplay.
@@ -71,8 +73,6 @@ static struct {
     // swaps the primary camera shows up as a different pointer.
     ::reframework::API::Method* getGameObject = nullptr;
 } g_state;
-
-namespace {
 
 constexpr std::size_t kSingletonNameCapacity = 256;
 
