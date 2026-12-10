@@ -111,7 +111,7 @@ const uint8_t* ScanRunBytes(const uint8_t* start, size_t lastIndex,
     __try {
 #endif
         for (size_t i = 0; i <= lastIndex; ++i) {
-            if (std::memcmp(start + i, needle, length) == 0) {
+            if (std::memcmp(start + i, needle, length) == 0) {  // seh-ok: with a variable length clang calls the CRT memcmp
                 return start + i;
             }
         }

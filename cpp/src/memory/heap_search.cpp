@@ -13,13 +13,29 @@ namespace {
 
 constexpr std::uintptr_t kPage = 0x1000;
 
+#if defined(__clang__)
+// The clang-cl build guards only the real calls a __try makes (safe_memory.h), so a guarded scan
+// runs here, reached through a pointer clang cannot see through: one call a range rather than one
+// a word. MSVC guards the whole block and keeps the loop inline.
+std::uintptr_t ScanWords(std::uintptr_t a, std::uintptr_t end, std::uintptr_t value) {
+    for (; a < end; a += sizeof(std::uintptr_t))
+        if (*reinterpret_cast<const volatile std::uintptr_t*>(a) == value) return a;
+    return end;
+}
+std::uintptr_t (*const volatile g_scanWords)(std::uintptr_t, std::uintptr_t, std::uintptr_t) = &ScanWords;
+#endif
+
 // The next aligned word in [a, end) equal to `value`, or `end`; a page
 // decommitted or guarded under the search ends it there. No C++ objects in
 // this frame: __try cannot share a function with unwinding.
 std::uintptr_t NextMatch(std::uintptr_t a, std::uintptr_t end, std::uintptr_t value) {
     __try {
+#if defined(__clang__)
+        return g_scanWords(a, end, value);
+#else
         for (; a < end; a += sizeof(std::uintptr_t))
             if (*reinterpret_cast<const volatile std::uintptr_t*>(a) == value) return a;
+#endif
     } __except (MemoryFaultFilter(GetExceptionInformation())) {
     }
     return end;
