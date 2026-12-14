@@ -366,17 +366,14 @@ void HotkeyPoller::PollAt(std::chrono::steady_clock::time_point now, bool allowF
             using Press = TapHotkeyEntry::Press;
 
             bool pressed = isDown(entry.vkCode);
-            if (gap) {
-                // What the key did unseen is not known: the run may have gone on, and a key
-                // still down may be a press begun since, in the foreground or not.
+            if (gap && pressed && entry.keyDown) {
+                // A key still down may be a press begun since, in the foreground or not. One let
+                // go is no such doubt: the presses seen were made, so a run goes on waiting.
                 entry.waiting = false;
                 entry.taps = 0;
-                if (pressed && entry.keyDown && entry.press != Press::kIgnored && !entry.held) {
+                if (entry.press != Press::kIgnored && !entry.held) {
                     entry.press = allowFire ? Press::kFirst : Press::kIgnored;
                     entry.downAt = now;
-                } else if (!pressed && entry.press == Press::kLater) {
-                    // The run it was the next of is dropped above, so its release starts none.
-                    entry.press = Press::kIgnored;
                 }
             }
             // Before the key is looked at, so a press that goes down as the time runs out

@@ -88,8 +88,8 @@ public:
     // The foreground rule: a press that began while this process was not in the
     // foreground takes no part either, a first press let go there is no tap, and a run
     // whose time runs out there is dropped, not run late. After a poll gap of more than
-    // kMaxHoldPollGapMs a waiting run is dropped and a key still down is a first press
-    // begun at that poll.
+    // kMaxHoldPollGapMs a key still down is a first press begun at that poll, and a run whose
+    // last press was let go is as many taps as were seen, run late if its time ran out unseen.
     // Returns an ID that can be used to remove the hotkey
     //
     // Throws std::invalid_argument for fewer than two taps or an empty action: one tap

@@ -443,8 +443,9 @@ held_bit)`. `tap_bits` holds `taps` bits: the first for one tap, the second for 
   ignored too, a first press released there is not a tap, a run whose later press is released
   there is dropped, and a run whose time runs out there is dropped rather than fired late.
 - `cameraunlock_hotkeys_drop` clears a waiting run, as well as cancelling every press that is down.
-- After more than 100 ms between two checks of the keys, a waiting run is dropped and a key still
-  down is treated as a first press that began at the second check.
+- After more than 100 ms between two checks of the keys, a key still down is treated as a first press
+  that began at the second check, and the run it was part of is dropped. A run whose last press was
+  let go fires as the taps that were seen, at the second check if its time is already up.
 
 ### Fleet key lists with taps
 

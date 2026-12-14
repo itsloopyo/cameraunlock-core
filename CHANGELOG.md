@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed - a tap core had seen made was dropped when the poller was held up
+
+A `HotkeyPoller::AddTapHotkey` key let go while its run waited for a next press ran nothing if a
+poll then came more than `kMaxHoldPollGapMs` (100 ms) late, as on a busy machine: the press did
+nothing and nothing said so. The run now counts as the taps that were seen. A key still down after
+such a gap is timed as a press begun at that poll, as before. Nothing to change in consuming repos.
+
 ### Added - `[View] Widescreen`, whether a mod fills a wide screen where the game would draw bars or stretch its picture
 
 `Widescreen` is a canonical concept: a bool, `default` true, global, under `[View]` after

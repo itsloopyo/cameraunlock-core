@@ -440,23 +440,22 @@ void TestTapDoubleTapAndHold() {
         rig.At(0, true);
         rig.At(80, false);
         rig.Jump(2000, false);
-        rig.At(2400, false);
-        Check(rig.Ran(0, 0, 0), "a tap waiting across two seconds with no poll is dropped: it may not have been the last press");
+        Check(rig.Ran(1, 0, 0), "a tap waiting across two seconds with no poll runs at the poll after: it was seen made");
         rig.At(2416, true);
         rig.Jump(4000, true);
-        Check(rig.Ran(0, 0, 0), "a key seen down again after such a gap is not a hold yet");
+        Check(rig.Ran(1, 0, 0), "a key seen down again after such a gap is not a hold yet");
         rig.At(4399, true);
         rig.At(4400, true);
-        Check(rig.Ran(0, 0, 1), "it is one once it has been down the hold time from the poll that found it");
+        Check(rig.Ran(1, 0, 1), "it is one once it has been down the hold time from the poll that found it");
         rig.At(4500, false);
         rig.At(4600, true);
         rig.At(4680, false);
         rig.At(4750, true);
-        Check(rig.Ran(0, 1, 1), "a double tap after that");
+        Check(rig.Ran(1, 1, 1), "a double tap after that");
         rig.Jump(6000, true);
         rig.At(6080, false);
         rig.At(6380, false);
-        Check(rig.Ran(1, 1, 1), "and its second press, still down after a gap, is a first press begun at that poll");
+        Check(rig.Ran(2, 1, 1), "and its second press, still down after a gap, is a first press begun at that poll");
     }
     {
         TapRig rig;
@@ -592,9 +591,18 @@ void TestFourTaps() {
         FourTapRig rig;
         int up = rig.Taps(0, 2);
         rig.Jump(up + 2000, false);
+        Check(rig.Ran(0, 1, 0, 0, 0), "a run waiting across a gap with no poll is the taps that were seen");
         up = rig.Taps(up + 2016, 1);
         rig.At(up + 300, false);
-        Check(rig.Ran(1, 0, 0, 0, 0), "a run waiting across a gap with no poll is dropped, and the press after is a first tap");
+        Check(rig.Ran(1, 1, 0, 0, 0), "and the press after it is a first tap");
+    }
+    {
+        FourTapRig rig;
+        int up = rig.Taps(0, 1);
+        rig.Jump(up + 150, false);
+        Check(rig.Ran(0, 0, 0, 0, 0), "a tap waiting across a short gap still waits for the next press");
+        rig.At(up + 300, false);
+        Check(rig.Ran(1, 0, 0, 0, 0), "and runs when its time is up");
     }
     {
         FourTapRig rig;
@@ -602,10 +610,10 @@ void TestFourTaps() {
         rig.At(180, true);
         rig.Jump(380, false);
         rig.At(1000, false);
-        Check(rig.Ran(0, 0, 0, 0, 0), "a later press first seen let go after a gap ends the run with nothing run");
+        Check(rig.Ran(0, 1, 0, 0, 0), "a later press first seen let go after a gap counts, as it did when it went down");
         int up = rig.Taps(1016, 1);
         rig.At(up + 300, false);
-        Check(rig.Ran(1, 0, 0, 0, 0), "and the press after it is a first tap");
+        Check(rig.Ran(1, 1, 0, 0, 0), "and the press after it is a first tap");
     }
     g_down[cameraunlock::input::VK::Delete] = false;
 }
