@@ -97,12 +97,14 @@ public:
     // The checked writer's temporaries are named "<file name>.<32 hex digits>.tmp".
     int TemporariesBeside() const {
         int count = 0;
-        const std::string prefix = m_name + ".";
+        // Native strings, since .string() throws on a name in the temp folder that is not in the ANSI code page.
+        const std::filesystem::path::string_type prefix = std::filesystem::path(m_name + ".").native();
+        const std::filesystem::path::string_type suffix = std::filesystem::path(".tmp").native();
         for (const auto& entry :
              std::filesystem::directory_iterator(std::filesystem::temp_directory_path())) {
-            const std::string file = entry.path().filename().string();
-            if (file.size() == prefix.size() + 32 + 4 && file.compare(0, prefix.size(), prefix) == 0 &&
-                file.compare(file.size() - 4, 4, ".tmp") == 0) {
+            const std::filesystem::path::string_type file = entry.path().filename().native();
+            if (file.size() == prefix.size() + 32 + suffix.size() && file.compare(0, prefix.size(), prefix) == 0 &&
+                file.compare(file.size() - suffix.size(), suffix.size(), suffix) == 0) {
                 ++count;
             }
         }
