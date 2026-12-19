@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CAMERAUNLOCK_BUILD_TESTS "Build unit tests" ON)
+# MSVC Release only. ON compiles cameraunlock, cameraunlock_unreal and cameraunlock_reframework
+# with /GL and has everything that links them link with /LTCG, so each of those links generates
+# the libraries' code again. A consumer with many binaries in one tree turns it OFF; the
+# libraries keep /O2. Declared here because three targets below read it.
+option(CAMERAUNLOCK_LTCG "Whole-program optimisation for the libraries, and /LTCG for whatever links them (MSVC Release)" ON)
 
 # Windows-specific settings
 if(WIN32)
@@ -68,13 +73,14 @@ target_include_directories(cameraunlock
 
 # Release optimization flags
 if(MSVC)
-    target_compile_options(cameraunlock PRIVATE
-        $<$<CONFIG:Release>:/O2 /GL>
-    )
-    set_target_properties(cameraunlock PROPERTIES
-        STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
-    )
-    target_link_options(cameraunlock INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+    target_compile_options(cameraunlock PRIVATE $<$<CONFIG:Release>:/O2>)
+    if(CAMERAUNLOCK_LTCG)
+        target_compile_options(cameraunlock PRIVATE $<$<CONFIG:Release>:/GL>)
+        set_target_properties(cameraunlock PROPERTIES
+            STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
+        )
+        target_link_options(cameraunlock INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+    endif()
 else()
     target_compile_options(cameraunlock PRIVATE
         $<$<CONFIG:Release>:-O3>
@@ -202,13 +208,14 @@ if(CAMERAUNLOCK_BUILD_UNREAL)
             $<INSTALL_INTERFACE:include>
     )
     if(MSVC)
-        target_compile_options(cameraunlock_unreal PRIVATE
-            $<$<CONFIG:Release>:/O2 /GL>
-        )
-        set_target_properties(cameraunlock_unreal PROPERTIES
-            STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
-        )
-        target_link_options(cameraunlock_unreal INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+        target_compile_options(cameraunlock_unreal PRIVATE $<$<CONFIG:Release>:/O2>)
+        if(CAMERAUNLOCK_LTCG)
+            target_compile_options(cameraunlock_unreal PRIVATE $<$<CONFIG:Release>:/GL>)
+            set_target_properties(cameraunlock_unreal PROPERTIES
+                STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
+            )
+            target_link_options(cameraunlock_unreal INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+        endif()
     endif()
 
     install(TARGETS cameraunlock_unreal
@@ -314,13 +321,14 @@ if(CAMERAUNLOCK_BUILD_REFRAMEWORK)
     target_link_libraries(cameraunlock_reframework PUBLIC cameraunlock)
 
     if(MSVC)
-        target_compile_options(cameraunlock_reframework PRIVATE
-            $<$<CONFIG:Release>:/O2 /GL>
-        )
-        set_target_properties(cameraunlock_reframework PROPERTIES
-            STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
-        )
-        target_link_options(cameraunlock_reframework INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+        target_compile_options(cameraunlock_reframework PRIVATE $<$<CONFIG:Release>:/O2>)
+        if(CAMERAUNLOCK_LTCG)
+            target_compile_options(cameraunlock_reframework PRIVATE $<$<CONFIG:Release>:/GL>)
+            set_target_properties(cameraunlock_reframework PROPERTIES
+                STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>"
+            )
+            target_link_options(cameraunlock_reframework INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+        endif()
     endif()
 
     install(TARGETS cameraunlock_reframework

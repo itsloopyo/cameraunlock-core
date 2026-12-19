@@ -286,6 +286,12 @@ The optional parts are off by default:
 
 The tests build by default (`CAMERAUNLOCK_BUILD_TESTS=ON`) into `cameraunlock_tests`.
 
+`CAMERAUNLOCK_LTCG` is on by default. With MSVC in Release, `cameraunlock`, `cameraunlock_unreal`
+and `cameraunlock_reframework` are compiled with `/GL`, and whatever links them links with `/LTCG`,
+so every such link generates the libraries' code again. A project that links them into many
+binaries in one tree can set `CAMERAUNLOCK_LTCG=OFF` before adding this directory: the libraries
+are then compiled with `/O2` alone and add no `/LTCG` to what links them.
+
 ### Pinning a known camera function
 
 `CameraDiscovery` normally guesses which virtual function is the per-frame

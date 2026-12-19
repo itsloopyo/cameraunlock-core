@@ -9,6 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - `CAMERAUNLOCK_LTCG`, a CMake option to build the C++ libraries without whole-program optimisation
+
+On by default, which is how the libraries were built before: with MSVC in Release, `cameraunlock`,
+`cameraunlock_unreal` and `cameraunlock_reframework` are compiled with `/GL` and give whatever
+links them `/LTCG`. Set to `OFF` before `add_subdirectory`, they are compiled with `/O2` alone and
+add no `/LTCG`. It is for a consumer that links them into many binaries in one tree, where every
+link generates the libraries' code again: Headstart's two native trees rebuilt in 33 s without it
+against 174 s with it. Nothing to change in consuming repos.
+
 ### Fixed - a tap core had seen made was dropped when the poller was held up
 
 A `HotkeyPoller::AddTapHotkey` key let go while its run waited for a next press ran nothing if a
