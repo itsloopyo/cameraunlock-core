@@ -49,9 +49,7 @@ set(CAMERAUNLOCK_SOURCES
     src/config/defaults_location.cpp
     src/os/module_paths.cpp
     src/os/game_window.cpp
-    src/discovery/probe_selection.cpp
     src/memory/pattern_scanner.cpp
-    src/memory/pe_fingerprint.cpp
     src/memory/memory_view.cpp
     src/memory/pe_image.cpp
     src/memory/msvc_rtti.cpp
@@ -59,7 +57,6 @@ set(CAMERAUNLOCK_SOURCES
     src/input/hotkey_poller_swap.cpp
     src/input/key_bindings.cpp
     src/logging/file_log.cpp
-    src/diagnostics/crash_handler.cpp
 )
 
 # Create static library
@@ -93,6 +90,32 @@ endif()
 if(WIN32)
     target_link_libraries(cameraunlock PUBLIC ws2_32)
     target_sources(cameraunlock PRIVATE src/dev/game_link.cpp src/config/config_watcher.cpp)
+endif()
+
+# What reads or hooks a Windows program's code.
+if(WIN32)
+    target_sources(cameraunlock PRIVATE
+        src/discovery/probe_selection.cpp
+        src/memory/pe_fingerprint.cpp
+        src/diagnostics/crash_handler.cpp)
+endif()
+
+# A plugin for a game's own Linux version (docs/linux-plugins.md): the Win32 calls core makes,
+# answered by Linux, with the keyboard from the X server and config edits from inotify. Position
+# independent, as the plugin that links it is a shared library.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(cameraunlock PRIVATE
+        src/os/posix_host.cpp
+        src/os/posix_keyboard.cpp
+        src/os/module_paths_posix.cpp
+        src/config/config_watcher_posix.cpp)
+    find_package(Threads REQUIRED)
+    target_link_libraries(cameraunlock PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+    # Hidden here too: a plugin's own visibility settings do not reach what it links.
+    set_target_properties(cameraunlock PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
 endif()
 
 # Reads of this process through VirtualQuery and SEH, and exes mapped into it. Windows only, and not in

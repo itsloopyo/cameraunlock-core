@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cstddef>
+#include <cstdlib>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -466,6 +467,25 @@ DefaultsProbe ProbeDefaults() {
         return probe;
     }
     probe.dos_file_name = DosFileName(*bytes);
+    return probe;
+}
+
+#elif defined(CAMERAUNLOCK_POSIX_HOST)
+
+DefaultsProbe ProbeDefaults() {
+    const auto variable = [](const char* name, auto& value) {
+        const char* set = std::getenv(name);
+        if (set == nullptr) return;
+        try {
+            value = os::WideFromUtf8(set);
+        } catch (const std::invalid_argument&) {
+            throw std::runtime_error(std::string("Defaults.ini cannot be looked for: ") + name + " is not UTF-8");
+        }
+    };
+    DefaultsProbe probe;
+    probe.platform = DefaultsPlatform::kNative;
+    variable("HOME", probe.home);
+    variable("XDG_CONFIG_HOME", probe.xdg_config_home);
     return probe;
 }
 

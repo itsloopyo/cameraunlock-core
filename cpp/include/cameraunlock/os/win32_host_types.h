@@ -7,12 +7,18 @@
 #include <cstddef>
 #include <cstdint>
 
+// Windows' long is 32 bits, as WebAssembly's is. A 64-bit Linux build's is not.
+#if defined(__LP64__)
+typedef unsigned int DWORD;
+typedef int LONG;
+#else
 typedef unsigned long DWORD;
+typedef long LONG;
+#endif
 typedef int BOOL;
 typedef unsigned char BYTE;
 typedef unsigned short WORD;
 typedef unsigned int UINT;
-typedef long LONG;
 typedef long long LONGLONG;
 typedef wchar_t WCHAR;
 typedef WCHAR* LPWSTR;
@@ -170,6 +176,9 @@ typedef enum _GET_FILEEX_INFO_LEVELS { GetFileExInfoStandard } GET_FILEEX_INFO_L
 
 // ---- Winsock, for core's UDP socket -------------------------------------------------------------
 
+// The Linux build uses the system's own sockets (socket_types.h).
+#if !defined(CAMERAUNLOCK_POSIX_HOST)
+
 typedef unsigned int SOCKET;
 typedef unsigned long u_long;
 typedef unsigned short u_short;
@@ -262,3 +271,5 @@ inline int inet_pton(int family, const char* text, void* address) {
     for (int i = 0; i < 4; ++i) static_cast<unsigned char*>(address)[i] = bytes[i];
     return 1;
 }
+
+#endif  // !CAMERAUNLOCK_POSIX_HOST

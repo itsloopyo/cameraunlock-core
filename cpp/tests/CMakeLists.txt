@@ -131,6 +131,13 @@ endif()
 
 add_test(NAME cameraunlock_tests COMMAND cameraunlock_tests)
 
+# The native Linux build. The other tests are the Windows build's, which runs under Wine on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(cameraunlock_posix_host_tests posix_host_tests.cpp)
+    target_link_libraries(cameraunlock_posix_host_tests PRIVATE cameraunlock)
+    add_test(NAME cameraunlock_posix_host_tests COMMAND cameraunlock_posix_host_tests)
+endif()
+
 # The code patching helpers in the hooks target. Their own executable: the breakpoints arm every thread of the
 # process, and OnReturn, which takes debug register 1 from slot 3, runs in a process of its own.
 if(TARGET cameraunlock_hooks)

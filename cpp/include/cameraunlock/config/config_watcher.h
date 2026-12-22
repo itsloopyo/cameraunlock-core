@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#ifndef _WIN32
-#error "config_watcher.h is Windows only: it waits on Windows change notifications, which the WebAssembly build has no import for"
-#endif
-
 #include <cameraunlock/config/config_owner.h>
+#include <cameraunlock/os/win32.h>
+
+#if !defined(_WIN32) && !defined(CAMERAUNLOCK_POSIX_HOST)
+#error "config_watcher.h waits on Windows change notifications or on Linux's inotify, which the WebAssembly build has no import for"
+#endif
 
 #include <cstdint>
 #include <functional>
@@ -27,7 +28,8 @@ namespace cameraunlock::config {
 /// can look unchanged and never be read. An editor that writes a temporary and renames it over
 /// the file leaves a new file ID with each write, so the ID, the change time and the size are
 /// compared too. They come from the folder's listing, never from opening the file: an editor's
-/// MoveFileExW fails while any handle is open on the file it replaces.
+/// MoveFileExW fails while any handle is open on the file it replaces. On Linux stat gives them, by
+/// the file's name.
 struct ConfigFileStamp {
     /// The Win32 error listing the folder, 0 when it was listed or is not there. A folder that
     /// stays unlistable compares equal to itself, so a watcher settles instead of reading for ever.
@@ -93,7 +95,7 @@ private:
 }  // namespace detail
 
 /// A ConfigOwner that applies edits to its file and to Defaults.ini as they land, woken by a
-/// Windows change notification on their folders, so nothing is read while nothing changes.
+/// Windows change notification (inotify on Linux) on their folders, so nothing is read while nothing changes.
 ///
 /// A change counts when FileChanged says so or either file's ConfigFileStamp differs from the one
 /// last read. Each read reads again while the files change under it (at most 8 times), so the
@@ -168,13 +170,15 @@ public:
     }
 
     /// The folders Start waits on: the config file's, then Defaults.ini's where Load found one in
-    /// another folder. Throws std::logic_error before Load.
+    /// another folder, on Linux only if that folder is there: the player's Defaults.ini is read there
+    /// and never made. Throws std::logic_error before Load.
     std::vector<std::wstring> Folders() {
         const ConfigWatched watched = owner_->Watched();
         std::vector<std::wstring> folders{ConfigFolderOf(watched.path)};
         if (watched.defaults_path) {
             const std::wstring defaults = ConfigFolderOf(*watched.defaults_path);
-            if (!detail::OwnerSamePath(defaults, folders[0])) folders.push_back(defaults);
+            if (!detail::OwnerSamePath(defaults, folders[0]) && (!os::PosixPaths() || FolderIsThere(defaults)))
+                folders.push_back(defaults);
         }
         return folders;
     }
@@ -197,7 +201,10 @@ public:
                 return Changed();
             },
             log_);
-        if (!owner_->Watched().defaults_path) log_("no Defaults.ini was found, so only the config file is watched");
+        const std::optional<std::wstring> defaults = owner_->Watched().defaults_path;
+        if (!defaults) log_("no Defaults.ini was found, so only the config file is watched");
+        else if (os::PosixPaths() && !FolderIsThere(ConfigFolderOf(*defaults)))
+            log_("the folder of Defaults.ini is not there, so a Defaults.ini made now is read at the next start");
         log_("watching for edits, applied as they land");
     }
 
@@ -220,6 +227,10 @@ private:
         bool operator!=(const Seen& o) const { return !(*this == o); }
     };
 
+    static bool FolderIsThere(const std::wstring& folder) {
+        return GetFileAttributesW(folder.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+
     static LogFn RequireLog(LogFn log) {
         if (!log) throw std::invalid_argument("ConfigWatcher needs a log");
         return log;
@@ -229,8 +240,8 @@ private:
     ConfigFileStamp Stamp(const std::wstring& path, std::uint32_t& logged) {
         const ConfigFileStamp stamp = ReadConfigFileStamp(path);
         if (stamp.error != 0 && stamp.error != logged) {
-            log_("listing the folder of " + detail::OwnerUtf8(path) + " failed with Windows error " +
-                 std::to_string(stamp.error) +
+            log_("listing the folder of " + detail::OwnerUtf8(path) + " failed with " +
+                 (os::PosixPaths() ? "error " : "Windows error ") + std::to_string(stamp.error) +
                  ", so an edit made in the same clock tick as the one before it may wait for the next edit");
         }
         logged = stamp.error;

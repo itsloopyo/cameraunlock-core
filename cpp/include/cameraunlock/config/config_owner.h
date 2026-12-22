@@ -472,7 +472,8 @@ public:
     /// Defaults.ini's current values (Applied). A missing file, or one the canonical reader cannot
     /// read, is Unreadable, which leaves the game's settings as they are. Its reason is handed to the
     /// status sink once: the next Unreadable reload with the same reason is not, until a reload
-    /// reads the file (Applied or Unchanged) or the reason changes. A file that cannot be opened, or
+    /// reads the file (Applied or Unchanged) or the reason changes. On native Linux an empty file is
+    /// Unreadable, and Save refuses it: an editor saving in place empties the file first. A file that cannot be opened, or
     /// whose write time Windows cannot read, is Unreadable and keeps FileChanged true, so a watcher
     /// reloads it at every poll until it can be read. Never writes, never imports and never opens
     /// the legacy file.
@@ -837,6 +838,14 @@ private:
             return NotSaved("the settings file is missing; it is created again at the next launch", 0, std::move(log));
         }
         const std::string& snapshot = read.bytes;
+#if defined(CAMERAUNLOCK_POSIX_HOST)
+        // Nothing keeps this from reading a file an editor has emptied and not yet written, and the
+        // save would take its place and lose what the editor writes.
+        if (snapshot.empty()) {
+            log.push_back(path_text_ + ": not saved: the file is empty, as it is while another program writes it");
+            return NotSaved("the settings file is empty", 0, std::move(log));
+        }
+#endif
 
         // Asked after the file is read, unlike Reload: this save records its own write time, which
         // would replace a time an edit moved between the question and the read. An edit before the
@@ -1041,6 +1050,14 @@ private:
                             name_ + " is missing, so the current settings stay. It is created again at the next launch.");
         }
         const std::string& bytes = read.bytes;
+#if defined(CAMERAUNLOCK_POSIX_HOST)
+        // As in SaveLocked: read as it is, it would be every setting at its default.
+        if (bytes.empty()) {
+            log.push_back(path_text_ + ": not reloaded: the file is empty, as it is while another program writes it");
+            return Reloaded(ConfigReloadStatus::Unreadable, std::nullopt, {}, std::move(log),
+                            name_ + " is empty. The current settings stay.");
+        }
+#endif
 
         if (committed_ && bytes == *committed_ && !snapshot_unapplied) {
             return Reloaded(ConfigReloadStatus::Unchanged, std::nullopt, {}, std::move(log), "");

@@ -9,6 +9,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - the C++ library builds for a game's own Linux version
+
+A plugin for a game that runs natively on Linux can link `cameraunlock`: the config owner and
+watcher, the file log, the receiver and the hotkeys work there as they do on Windows
+(docs/linux-plugins.md). `os/posix_host.h` answers the Win32 calls core makes, the keyboard comes
+from the X server and config edits from inotify. `os/module_paths.h` has `SelfModulePath`,
+`SelfModuleDirectory`, `HostExePath` and `HostExeDirectory` there.
+
+On Linux `HotkeyPoller` used to read every key as up and count every window as the game's; it now
+reads them. `probe_selection.cpp`, `pe_fingerprint.cpp` and `crash_handler.cpp`, which did not compile
+there, are built on Windows only. Nothing changes on Windows, and nothing to change in consuming repos.
+
 ### Added - `CAMERAUNLOCK_LTCG`, a CMake option to build the C++ libraries without whole-program optimisation
 
 On by default, which is how the libraries were built before: with MSVC in Release, `cameraunlock`,

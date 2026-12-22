@@ -1,6 +1,6 @@
 #include <cameraunlock/os/game_window.h>
 
-#if CAMERAUNLOCK_WIN32
+#if CAMERAUNLOCK_WIN32 && !defined(CAMERAUNLOCK_POSIX_HOST)
 
 #include <atomic>
 #include <cstdarg>
@@ -236,4 +236,4 @@ bool CenterWindowInWorkArea(HWND hwnd, WindowLogFn log) {
 
 }  // namespace cameraunlock::os
 
-#endif  // CAMERAUNLOCK_WIN32
+#endif  // CAMERAUNLOCK_WIN32 && !CAMERAUNLOCK_POSIX_HOST

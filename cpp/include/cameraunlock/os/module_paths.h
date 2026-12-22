@@ -70,6 +70,21 @@ std::wstring HostExeDirectory();
 std::string SelfModuleDirectoryNarrow(HMODULE module = nullptr);
 std::string HostExeDirectoryNarrow();
 
+#elif defined(__linux__) && !defined(__ANDROID__)
+
+/// The four a native Linux build has. The first is as above, with '/' alone a separator.
+bool DirectoryOf(const std::wstring& module_path, std::wstring& directory);
+
+/// Full path of the shared library this call is compiled into, as it is named now (the name it had, once it has been replaced), or of the
+/// program where core is linked into that. Empty on failure, and for a path that is not UTF-8.
+std::wstring SelfModulePath();
+
+/// The folders of that library and of the running program, WITHOUT a trailing separator, and the
+/// program's own path. Empty on failure.
+std::wstring SelfModuleDirectory();
+std::wstring HostExeDirectory();
+std::wstring HostExePath();
+
 #endif  // _WIN32
 
 }  // namespace cameraunlock::os

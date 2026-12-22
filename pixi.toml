@@ -348,7 +348,11 @@ build-cpp = "cmake -S cpp -B cpp/build-test-linux -G \"Ninja Multi-Config\" \"-D
 # Makes the Wine prefix once and says which Wine the tests run under.
 wine-prefix = "bash scripts/wine-run.sh --init"
 test-cpp = { cmd = "ctest --test-dir cpp/build-test-linux -C Release --output-on-failure", depends-on = ["build-cpp", "wine-prefix"] }
+# The native Linux build, which a plugin for a game's own Linux version links (docs/linux-plugins.md),
+# by the system's C++ compiler.
+build-posix = "cmake -S cpp -B cpp/build-posix -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=/usr/bin/c++ && cmake --build cpp/build-posix --target cameraunlock_posix_host_tests"
+test-posix = { cmd = "cpp/build-posix/tests/cameraunlock_posix_host_tests", depends-on = ["build-posix"] }
 # The parts of check that run on Linux. The rest call powershell or dotnet, or build the conformance
 # harnesses and the Java library with the default CMake generator, run them from Release/*.exe and
 # run Java with a ';' classpath, and are run by check on Windows.
-check = { cmd = "echo 'check on Linux left out: test-config-descriptor, test-jvm-site-config, vectors, test-java, build-debug, test-quick, test-framework-net472, test-powershell-soak, test-powershell-release, test-sync-core-notices, test-powershell-differential-gate, test-install. Run pixi run check on Windows for those.'", depends-on = ["check-config-schema", "check-config-format", "check-canonical-ini-js", "check-doc-examples", "test-validate-manifest", "test-generate-readme", "validate-games", "test-cpp"] }
+check = { cmd = "echo 'check on Linux left out: test-config-descriptor, test-jvm-site-config, vectors, test-java, build-debug, test-quick, test-framework-net472, test-powershell-soak, test-powershell-release, test-sync-core-notices, test-powershell-differential-gate, test-install. Run pixi run check on Windows for those.'", depends-on = ["check-config-schema", "check-config-format", "check-canonical-ini-js", "check-doc-examples", "test-validate-manifest", "test-generate-readme", "validate-games", "test-cpp", "test-posix"] }

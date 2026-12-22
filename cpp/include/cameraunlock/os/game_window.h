@@ -17,7 +17,7 @@ constexpr int CenteredOrigin(int workStart, int workLength, int windowLength) no
     return workStart + (workLength - windowLength) / 2;
 }
 
-#if CAMERAUNLOCK_WIN32
+#if CAMERAUNLOCK_WIN32 && !defined(CAMERAUNLOCK_POSIX_HOST)
 
 /// Severity of a game-window diagnostic. The numbering matches
 /// cameraunlock::reframework::LogLevel so a REFramework mod's forwarder is a

@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef _WIN32

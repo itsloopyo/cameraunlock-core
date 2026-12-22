@@ -232,21 +232,27 @@ void HotkeyPoller::PollLoop() {
 // Key edges are still tracked while unfocused (allowFire=false) so a press
 // that starts in another window doesn't fire a stale callback on refocus.
 namespace {
-#if CAMERAUNLOCK_WIN32
+#if defined(CAMERAUNLOCK_POSIX_HOST)
+bool IsOwnProcessForeground() {
+    return os::GameHasKeyboardFocus();
+}
+#elif CAMERAUNLOCK_WIN32
 bool IsOwnProcessForeground() {
     DWORD foregroundPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
     return foregroundPid == GetCurrentProcessId();
 }
-
-bool IsKeyDown(int vkCode) {
-    return (GetAsyncKeyState(vkCode) & kKeyPressedMask) != 0;
-}
 #else
 bool IsOwnProcessForeground() {
     return true;
 }
+#endif
 
+#if CAMERAUNLOCK_WIN32
+bool IsKeyDown(int vkCode) {
+    return (GetAsyncKeyState(vkCode) & kKeyPressedMask) != 0;
+}
+#else
 bool IsKeyDown(int) {
     return false;
 }
