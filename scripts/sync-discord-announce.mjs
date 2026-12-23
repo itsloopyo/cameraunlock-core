@@ -15,7 +15,7 @@
 // Reconciling, not insert-once: a step that exists but no longer matches its
 // template is replaced in place, so template edits propagate on re-run.
 // Reusable-workflow callers are skipped (they inherit the steps from
-// release-mod.yml or release-bepinex-mod.yml).
+// release-mod.yml, release-bepinex-mod.yml or promote-mod.yml).
 //
 //   node sync-discord-announce.mjs            # dry run, reports per repo
 //   node sync-discord-announce.mjs --apply    # write changes
@@ -71,13 +71,13 @@ function reindent(stepLines, indent) {
 // A release workflow is a release/publish-NAMED yaml that triggers on a tag.
 // Returns every match (a repo can have several, e.g. release.yml + a variant).
 // No fallback to build.yml etc. - an un-anchored build file is not a release.
-const ANCHOR_RE = /gh release create|softprops\/action-gh-release|ncipollo\/release-action/;
+const ANCHOR_RE = /gh release create|gh release edit \S+ .*--prerelease=false|softprops\/action-gh-release|ncipollo\/release-action/;
 
 function findReleaseWorkflows(repoPath) {
   const wfDir = join(repoPath, '.github', 'workflows');
   if (!existsSync(wfDir)) return [];
   return readdirSync(wfDir)
-    .filter((f) => /\.ya?ml$/i.test(f) && /release|publish/i.test(f))
+    .filter((f) => /\.ya?ml$/i.test(f) && /release|publish|promote/i.test(f))
     .map((f) => join(wfDir, f))
     .map((p) => ({ path: p, text: readFileSync(p, 'utf8') }))
     // `tags:` finds a mod's own release.yml; `workflow_call:` finds core's
@@ -129,7 +129,7 @@ function findStepHeaders(lines) {
 }
 
 // End of the step block starting at header index `start`: the next step header
-// at the same indent, or the first non-blank line indented less than the
+// at the same indent, a comment there (it is the next step's), or the first non-blank line indented less than the
 // header (next job/key), whichever comes first. Trailing blank separator
 // lines are excluded so they survive a replacement.
 function stepBlockEnd(lines, start, indent) {
@@ -138,13 +138,23 @@ function stepBlockEnd(lines, start, indent) {
     const line = lines[i];
     if (line.trim() === '') continue;
     const li = leadingSpaces(line);
-    if (li < indent || (li === indent && /^ *- /.test(line))) {
+    if (li < indent || (li === indent && /^ *(- |#)/.test(line))) {
       end = i;
       break;
     }
   }
   while (end > start + 1 && lines[end - 1].trim() === '') end--;
   return end;
+}
+
+// A workflow may run a synced step on a condition of its own, on the line under the step's name
+// (release-mod.yml's `prerelease`). The line is kept, and is no difference from the template.
+function ownCondition(block) {
+  return block.length > 1 && /^ *if: /.test(block[1]) ? [block[1]] : [];
+}
+
+function withCondition(rendered, block) {
+  return [rendered[0], ...ownCondition(block), ...rendered.slice(1)];
 }
 
 function blocksEqual(a, b) {
@@ -161,7 +171,7 @@ function processRepo(repoPath) {
 
 function processWorkflowFile(repoName, wf) {
   const name = `${repoName}/${basename(wf.path)}`;
-  if (/^\s*uses:\s*\S*\/\.github\/workflows\/release-(bepinex-)?mod\.yml@/m.test(wf.text)) {
+  if (/^\s*uses:\s*\S*\/\.github\/workflows\/(release-(bepinex-)?|promote-)mod\.yml@/m.test(wf.text)) {
     return { name, status: 'REUSABLE_CALLER' };
   }
 
@@ -187,25 +197,28 @@ function processWorkflowFile(repoName, wf) {
   const edits = [];
   const ops = [];
 
-  // The pin-sync + announce pair is normalized as a unit: pin-sync MUST
-  // precede announce (the announce's link is only correct once the pin is
-  // live), so any deviation in content OR order removes both existing
-  // blocks and re-inserts the canonical sequence after the release step.
+  // Pin-sync MUST precede announce (the announce's link is only correct once
+  // the pin is live). A pair in that order is updated where it stands, since a
+  // workflow may have steps of its own before it (promote-mod.yml). A pair out
+  // of order or incomplete is removed and inserted after the release step.
   const announceHeader = headers.find((h) => h.name === ANNOUNCE_NAME);
   const pinSyncHeader = headers.find((h) => h.name === PIN_SYNC_NAME);
-  const pairCurrent =
-    announceHeader &&
-    pinSyncHeader &&
-    pinSyncHeader.i < announceHeader.i &&
-    blocksEqual(
-      lines.slice(announceHeader.i, stepBlockEnd(lines, announceHeader.i, announceHeader.indent)),
-      reindent(announceStep, announceHeader.indent),
-    ) &&
-    blocksEqual(
-      lines.slice(pinSyncHeader.i, stepBlockEnd(lines, pinSyncHeader.i, pinSyncHeader.indent)),
-      reindent(pinSyncStep, pinSyncHeader.indent),
-    );
-  if (!pairCurrent) {
+  const blockOf = (h) => (h ? lines.slice(h.i, stepBlockEnd(lines, h.i, h.indent)) : []);
+  const announceBlock = blockOf(announceHeader);
+  const pinSyncBlock = blockOf(pinSyncHeader);
+  if (announceHeader && pinSyncHeader && pinSyncHeader.i < announceHeader.i) {
+    let updated = false;
+    for (const [header, block, step] of [
+      [pinSyncHeader, pinSyncBlock, pinSyncStep],
+      [announceHeader, announceBlock, announceStep],
+    ]) {
+      const rendered = withCondition(reindent(step, header.indent), block);
+      if (blocksEqual(block, rendered)) continue;
+      edits.push({ at: header.i, remove: block.length, insert: rendered });
+      updated = true;
+    }
+    if (updated) ops.push('release-steps:updated');
+  } else {
     for (const h of [announceHeader, pinSyncHeader].filter(Boolean)) {
       let start = h.i;
       const end = stepBlockEnd(lines, start, h.indent);
@@ -219,7 +232,12 @@ function processWorkflowFile(repoName, wf) {
     edits.push({
       at: insertAt,
       remove: 0,
-      insert: ['', ...reindent(pinSyncStep, anchor.indent), '', ...reindent(announceStep, anchor.indent)],
+      insert: [
+        '',
+        ...withCondition(reindent(pinSyncStep, anchor.indent), pinSyncBlock),
+        '',
+        ...withCondition(reindent(announceStep, anchor.indent), announceBlock),
+      ],
     });
     ops.push(announceHeader || pinSyncHeader ? 'release-steps:normalized' : 'release-steps:inserted');
   }

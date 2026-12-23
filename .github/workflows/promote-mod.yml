@@ -1,0 +1,270 @@
+# ============================================================================
+# Promote Mod - makes a pre-release that release-mod.yml published the release
+# ============================================================================
+# Called via `workflow_call` from the promote.yml of a mod whose release.yml passes
+# `prerelease: true`. The tag's own build is what goes out: nothing is built again.
+#
+# The caller triggers on workflow_dispatch and is started on the tag, `gh workflow run
+# promote.yml --ref vX.Y.Z`, so github.ref_name is the version here as it is in a release.
+# The caller passes `secrets: inherit` and grants contents: write, and pins this file to a commit
+# SHA for the reason release-mod.yml gives.
+#
+# In order: the release becomes GitHub's latest, with notes covering everything since the last one
+# players got; the Headstart catalog lists it as stable; Lopari pins it; Discord hears of it. A run
+# that failed is run again for the same tag. A step already done changes nothing, and the
+# announcement is last, so it is posted once. The run is the tag's, this file as the caller pinned
+# it then included, so a fault in the workflow itself takes a new version to fix.
+#
+# The pre-flight, Lopari and Discord steps come from scripts/templates/*.yml through
+# scripts/sync-discord-announce.mjs. Edit them there.
+# ============================================================================
+
+name: Promote Mod
+
+on:
+  workflow_call:
+    inputs:
+      project-name:
+        description: "Human-readable name for the release notes, as release.yml passes it"
+        required: true
+        type: string
+      artifact-paths:
+        description: "Whitespace-separated paths whose history feeds the release notes, as release.yml passes them"
+        required: true
+        type: string
+
+jobs:
+  promote:
+    name: Promote
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    concurrency:
+      group: promote-mod
+      cancel-in-progress: false
+
+    steps:
+      - name: Require release announcement prerequisites
+        shell: pwsh
+        env:
+          DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          LOPARI_APP_ACTIONS_TOKEN: ${{ secrets.LOPARI_APP_ACTIONS_TOKEN }}
+        run: |
+          if (-not $env:DISCORD_RELEASE_WEBHOOK) {
+            Write-Host "::error::DISCORD_RELEASE_WEBHOOK secret is not set - every release must be announced to Discord, so this run is refused before the release is created. Set it with 'gh secret set DISCORD_RELEASE_WEBHOOK --repo ${{ github.repository }}' and re-run."
+            exit 1
+          }
+          $bust = "cb$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+          $mods = (Invoke-RestMethod "https://lopari.app/mods.json?$bust").mods
+          $entry = @($mods) | Where-Object { $_.repo -eq "${{ github.repository }}" }
+          # The served catalog is ALREADY filtered to public entries - update-metadata.mjs
+          # writes the Pages copy as { ...catalog, mods: publicMods } - so there is no
+          # public/private test to make here; anything we find is public by construction.
+          #
+          # External is our own heuristic, not a field lopari consults: those installs route
+          # to a third-party mod manager and ship no *-installer.zip, and an installer zip is
+          # what update-metadata.mjs actually requires before it will stamp a pin.
+          #
+          # Known gap, deliberately left loud: lopari also skips any entry that is not yet
+          # `released` and has no dev-release, so a mod's FIRST stable release is never
+          # auto-pinned and the poll below runs its deadline out. That failure is correct -
+          # the Run in Lopari link really would be stale - and the timeout message says so.
+          if ($entry -and @($entry)[0].install_strategy -eq 'External') { $entry = $null }
+          if ($entry -and -not $env:LOPARI_APP_ACTIONS_TOKEN) {
+            Write-Host "::error::${{ github.repository }} is in the Lopari catalog but LOPARI_APP_ACTIONS_TOKEN is not set - the catalog pin can't be synced before the announcement, so the Run in Lopari link would serve the previous release. Set the fine-grained PAT (Actions:write on itsloopyo/lopari.app only) and re-run."
+            exit 1
+          }
+          Write-Host "Release announcement prerequisites present."
+
+      - name: Checkout the release
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Make it the latest release
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # Read through the environment: ${{ }} in the script body would run a crafted tag as code.
+          TAG: ${{ github.ref_name }}
+          ARTIFACT_PATHS: ${{ inputs.artifact-paths }}
+          PROJECT_NAME: ${{ inputs.project-name }}
+          CAMERAUNLOCK_CATALOG_TOKEN: ${{ secrets.CAMERAUNLOCK_CATALOG_TOKEN }}
+        run: |
+          function Stop-Promotion([string]$Why) {
+            Write-Host "::error::$Why"
+            exit 1
+          }
+          $tag = $env:TAG
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { Stop-Promotion "'$tag' is not vX.Y.Z. Start this workflow on the pre-release's tag." }
+          $version = $Matches[1]
+
+          $releases = gh api --paginate "repos/$env:REPO/releases" --jq '.[] | select(.draft | not) | {tag: .tag_name, prerelease, assets: [.assets[].name]}'
+          if ($LASTEXITCODE -ne 0) { Stop-Promotion "Could not list the releases of $env:REPO." }
+          $releases = @($releases | ForEach-Object { $_ | ConvertFrom-Json })
+          $release = $releases | Where-Object { $_.tag -eq $tag }
+          if (-not $release) { Stop-Promotion "$env:REPO has no release $tag. The Release workflow publishes one once the tag is pushed." }
+          $package = $release.assets -contains 'cameraunlock-package.toml'
+          if ($package -and -not $env:CAMERAUNLOCK_CATALOG_TOKEN) { Stop-Promotion "$tag has a Headstart package and CAMERAUNLOCK_CATALOG_TOKEN is not set, so the catalog could not list it as stable." }
+          echo "package=$($package.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+          # The newest full release by number, which is the one players have.
+          $players = $releases | Where-Object { -not $_.prerelease -and $_.tag -match '^v\d+\.\d+\.\d+$' } |
+            ForEach-Object { [version]$_.tag.Substring(1) } | Sort-Object | Select-Object -Last 1
+          if ($players -and $players -gt [version]$version) { Stop-Promotion "$tag is older than v$players, which players already have." }
+          if (-not $release.prerelease) {
+            Write-Host "$tag is already the latest release."
+            exit 0
+          }
+
+          # The notes list everything since the release players have. A version in between was never
+          # promoted, so its tag is taken out of this clone for the generator to look past it.
+          foreach ($skipped in @(git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })) {
+            $number = [version]$skipped.Substring(1)
+            if ($number -lt [version]$version -and (-not $players -or $number -gt $players)) {
+              Write-Host "$skipped was never promoted, so these notes cover it too."
+              git tag -d $skipped
+              if ($LASTEXITCODE -ne 0) { Stop-Promotion "git tag -d $skipped failed." }
+            }
+          }
+          $paths = $env:ARTIFACT_PATHS -split '\s+' | Where-Object { $_ }
+          & ./cameraunlock-core/scripts/generate-release-notes.ps1 -Version $version -ArtifactPaths $paths -ProjectName $env:PROJECT_NAME
+
+          gh release edit $tag --repo $env:REPO --prerelease=false --latest --notes-file release-notes.txt
+          if ($LASTEXITCODE -ne 0) { Stop-Promotion "gh release edit $tag failed." }
+          Write-Host "$tag is the latest release."
+
+      - name: List it as stable in the Headstart catalog
+        if: ${{ steps.release.outputs.package == 'true' }}
+        shell: pwsh
+        env:
+          CAMERAUNLOCK_CATALOG_TOKEN: ${{ secrets.CAMERAUNLOCK_CATALOG_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          Import-Module ./cameraunlock-core/powershell/HeadstartCatalog.psm1 -Force
+          try {
+            Sync-HeadstartCatalogPin -Repo "${{ github.repository }}" -Version ($env:TAG -replace '^v', '') `
+              -Channel stable -Token $env:CAMERAUNLOCK_CATALOG_TOKEN
+          } catch {
+            Write-Host "::error::$($_.Exception.Message)"
+            exit 1
+          }
+
+      - name: Sync Lopari catalog pin
+        shell: pwsh
+        env:
+          LOPARI_APP_ACTIONS_TOKEN: ${{ secrets.LOPARI_APP_ACTIONS_TOKEN }}
+          # See the note in discord-announce-step.yml: a tag name is attacker-controlled
+          # text and must not be interpolated into a run block that holds a token.
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $repo = "${{ github.repository }}"
+          $version = $env:REF_NAME -replace '^v', ''
+          function Get-PinnedVersion {
+            $bust = "cb$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+            $mods = (Invoke-RestMethod "https://lopari.app/mods.json?$bust").mods
+            $entry = @($mods) | Where-Object { $_.repo -eq $repo }
+            if (-not $entry) { return $null }
+            # See the note on the prerequisites step above: the served catalog is already
+            # public-only, External is our stand-in for "ships no installer zip", and a
+            # first release genuinely has no pin to find until lopari stamps one.
+            if (@($entry)[0].install_strategy -eq 'External') { return $null }
+            return @{ inCatalog = $true; pinned = $entry.release.pinned.version }
+          }
+          $state = Get-PinnedVersion
+          if (-not $state) {
+            Write-Host "::notice::$repo has no syncable Lopari catalog pin (no entry, or External install strategy) - the /run/ page serves its own install steps."
+            exit 0
+          }
+          if ($state.pinned -eq $version) {
+            Write-Host "Catalog already pins $version."
+            exit 0
+          }
+          function Request-Repin {
+            Invoke-RestMethod -Method Post `
+              -Uri 'https://api.github.com/repos/itsloopyo/lopari.app/actions/workflows/update-pins.yml/dispatches' `
+              -Headers @{ Authorization = "Bearer $env:LOPARI_APP_ACTIONS_TOKEN"; Accept = 'application/vnd.github+json' } `
+              -ContentType 'application/json' -Body '{"ref":"main"}'
+          }
+          Request-Repin
+          Write-Host "Requested lopari.app catalog re-pin; waiting for $version to go live..."
+          $deadline = [DateTime]::UtcNow.AddMinutes(10)
+          $tick = 0
+          while ([DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Seconds 15
+            $tick++
+            try {
+              $state = Get-PinnedVersion
+            } catch {
+              # A transient fetch failure is part of what the poll absorbs;
+              # a persistent one runs into the deadline below.
+              continue
+            }
+            if ($state.pinned -eq $version) {
+              Write-Host "Catalog pin is live: $version."
+              exit 0
+            }
+            Write-Host "  still pinned at $($state.pinned)..."
+            # Two releases dispatching within a minute of each other put two pin
+            # runs on the same base commit; the loser's push is rejected and
+            # nothing retries it before the hourly schedule. Ask again.
+            if ($tick % 5 -eq 0) {
+              Write-Host "  re-requesting the catalog re-pin..."
+              Request-Repin
+            }
+          }
+          Write-Host "::error::Timed out waiting for lopari.app to pin $version (still $($state.pinned)). Check https://github.com/itsloopyo/lopari.app/actions, then re-run this job - the release exists; only the pin sync and announcement are pending."
+          exit 1
+
+      - name: Announce release to Discord
+        shell: pwsh
+        env:
+          DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          # Read through the environment, never interpolated into the script body.
+          # ${{ }} is substituted textually before pwsh parses the run block, so a tag
+          # name containing a double quote closes the assignment and the remainder runs
+          # as code - in a job that holds the release webhook and contents:write.
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (-not $env:DISCORD_RELEASE_WEBHOOK) {
+            Write-Host "::error::DISCORD_RELEASE_WEBHOOK secret is not set - the release was created but not announced. Set it with 'gh secret set DISCORD_RELEASE_WEBHOOK --repo ${{ github.repository }}' and re-run this job."
+            exit 1
+          }
+          $tag  = $env:REF_NAME
+          $repo = "${{ github.repository }}"
+          $name = (Get-Culture).TextInfo.ToTitleCase(((($repo -split '/')[-1]) -replace '-head-?tracking$','' -replace '-',' '))
+          $url  = "https://github.com/$repo/releases/tag/$tag"
+          $description = "A new release of **$name Head Tracking** is live.`n`n**[Download the $tag release]($url)**`n**[Run in Lopari](https://lopari.app/run/?repo=$repo)**"
+          $notes = (Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }).body
+          if ($notes) {
+            $notes = ($notes -replace "`r`n", "`n").Trim()
+            # Discord refuses an embed whose description is over 4096 characters, and
+            # the refusal fails this step after the release is already public. The
+            # links come first so a cut never takes them.
+            $room = 4000 - $description.Length
+            if ($notes.Length -gt $room) {
+              $more = "`n[Full release notes]($url)"
+              $notes = $notes.Substring(0, $room - $more.Length)
+              $lastLine = $notes.LastIndexOf("`n")
+              if ($lastLine -gt 0) { $notes = $notes.Substring(0, $lastLine) }
+              $notes += $more
+            }
+            $description += "`n`n$notes"
+          }
+          $payload = @{
+            username = 'Mod Releases'
+            embeds   = @(@{
+              title       = "$name Head Tracking $tag"
+              url         = $url
+              description = $description
+              color       = 5814783
+            })
+          } | ConvertTo-Json -Depth 5
+          Invoke-RestMethod -Uri $env:DISCORD_RELEASE_WEBHOOK -Method Post -ContentType 'application/json' -Body $payload
+          Write-Host "Announced $tag to Discord."

@@ -86,6 +86,11 @@ on:
         required: false
         type: boolean
         default: false
+      prerelease:
+        description: "Publish the release as a GitHub pre-release, for a caller with a promote.yml that calls promote-mod.yml. The Headstart catalog lists it for players who take pre-releases; Lopari, the README's download links and Discord follow it once it is promoted"
+        required: false
+        type: boolean
+        default: false
       runs-on:
         description: "Runner label for the release job"
         required: false
@@ -380,6 +385,7 @@ jobs:
           INSTALLER_ZIP: ${{ steps.find_zips.outputs.installer_zip }}
           NEXUS_ZIP: ${{ steps.find_zips.outputs.nexus_zip }}
           WORKSHOP_ZIP: ${{ steps.find_zips.outputs.workshop_zip }}
+          PRERELEASE: ${{ inputs.prerelease }}
         shell: pwsh
         run: |
           $installerZip = $env:INSTALLER_ZIP
@@ -404,7 +410,9 @@ jobs:
             Write-Host "Headstart package: $($headstartFiles.Count) file(s)"
           }
 
-          gh release create $env:RELEASE_TAG `
+          $kind = @()
+          if ($env:PRERELEASE -eq 'true') { $kind = @('--prerelease') }
+          gh release create $env:RELEASE_TAG @kind `
             --title "$($env:PROJECT_NAME) $($env:RELEASE_TAG)" `
             --notes-file "release-notes.txt" `
             @assets
@@ -416,7 +424,9 @@ jobs:
 
           Write-Host "Released: https://github.com/${{ github.repository }}/releases/tag/$($env:RELEASE_TAG)"
 
+      # The `if` of this step and the next is this file's own: sync-discord-announce.mjs keeps it.
       - name: Sync Lopari catalog pin
+        if: ${{ !inputs.prerelease }}
         shell: pwsh
         env:
           LOPARI_APP_ACTIONS_TOKEN: ${{ secrets.LOPARI_APP_ACTIONS_TOKEN }}
@@ -483,6 +493,7 @@ jobs:
           exit 1
 
       - name: Announce release to Discord
+        if: ${{ !inputs.prerelease }}
         shell: pwsh
         env:
           DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
@@ -539,11 +550,12 @@ jobs:
           CAMERAUNLOCK_CATALOG_TOKEN: ${{ secrets.CAMERAUNLOCK_CATALOG_TOKEN }}
           # See the note in the version step: the tag is read from the environment.
           REF_NAME: ${{ github.ref_name }}
+          CHANNEL: ${{ inputs.prerelease && 'dev' || 'stable' }}
         run: |
           Import-Module ./cameraunlock-core/powershell/HeadstartCatalog.psm1 -Force
           try {
             Sync-HeadstartCatalogPin -Repo "${{ github.repository }}" -Version ($env:REF_NAME -replace '^v', '') `
-              -Channel stable -Token $env:CAMERAUNLOCK_CATALOG_TOKEN
+              -Channel $env:CHANNEL -Token $env:CAMERAUNLOCK_CATALOG_TOKEN
           } catch {
             Write-Host "::error::$($_.Exception.Message)"
             exit 1

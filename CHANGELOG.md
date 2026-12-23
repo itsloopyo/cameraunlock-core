@@ -9,6 +9,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added - a mod's release can go to testers first, and be promoted later
+
+`release-mod.yml` takes `prerelease: true`. The version is then published as a GitHub pre-release and
+listed on the Headstart catalog's dev channel, which players who turned on Pre-release versions follow.
+Lopari and Discord are left alone. The new `promote-mod.yml` makes that same build the latest release,
+with notes covering everything since the last one, lists it as stable, and then does the Lopari pin and
+the announcement. Off by default, so nothing changes for a mod that does not ask for it. Project Zomboid
+uses it (`pixi run patch`, then `pixi run promote`).
+
+`sync-discord-announce.mjs` reconciles `promote-mod.yml` as well, keeps an `if:` a workflow puts on a
+synced step, and no longer takes the comment above the next step for part of the one before it.
+
 ### Added - the C++ library builds for a game's own Linux version
 
 A plugin for a game that runs natively on Linux can link `cameraunlock`: the config owner and
